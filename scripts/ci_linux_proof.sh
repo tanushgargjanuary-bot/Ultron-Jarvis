@@ -41,6 +41,7 @@ xvfb-run -a dbus-run-session -- bash -Eeuo pipefail -c '
   fixture_pid=$!
   cleanup() {
     kill "$fixture_pid" "$wm_pid" >/dev/null 2>&1 || true
+    pulseaudio -k >/dev/null 2>&1 || true
   }
   trap cleanup EXIT
 
