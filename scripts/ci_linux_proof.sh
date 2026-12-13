@@ -5,7 +5,7 @@ REPORT="${1:-verification/proof-gate.json}"
 mkdir -p "$(dirname "$REPORT")"
 export REPORT
 
-xvfb-run -a dbus-run-session -- bash -Eeuo pipefail -c '
+timeout -k 10 240s xvfb-run -a dbus-run-session -- bash -Eeuo pipefail -c '
   set -Eeuo pipefail
   export GTK_A11Y=1 GDK_BACKEND=x11
   export ULTRON_CI_VIRTUAL_AUDIO=1 ULTRON_STT_MODEL=base
@@ -14,7 +14,7 @@ xvfb-run -a dbus-run-session -- bash -Eeuo pipefail -c '
   mkdir -p "$XDG_RUNTIME_DIR"
   chmod 700 "$XDG_RUNTIME_DIR"
 
-  pulseaudio --start --exit-idle-time=-1 --disable-shm=true --log-target=stderr
+  pulseaudio --start --exit-idle-time=-1 --disable-shm=true --log-target=file:/tmp/ultron-pulseaudio.log
   for attempt in $(seq 1 20); do
     if pactl info >/dev/null 2>&1; then break; fi
     sleep 1
@@ -42,7 +42,6 @@ xvfb-run -a dbus-run-session -- bash -Eeuo pipefail -c '
   cleanup() {
     kill "$fixture_pid" "$wm_pid" >/dev/null 2>&1 || true
     pulseaudio -k >/dev/null 2>&1 || true
-    pkill -9 -f "atspi_fixture|pulseaudio" >/dev/null 2>&1 || true
   }
   trap cleanup EXIT
 
@@ -65,5 +64,9 @@ xvfb-run -a dbus-run-session -- bash -Eeuo pipefail -c '
   sleep 1
   xprop -root _NET_ACTIVE_WINDOW
   python -u scripts/verify_atspi.py --app "ULTRON CI Accessibility Fixture" --depth 6
-  timeout -k 5 180s python -u -X faulthandler scripts/proof_gate.py --json "$REPORT"
+  python -u -X faulthandler scripts/proof_gate.py --json "$REPORT"
 '
+rc=$?
+pkill -x Xvfb >/dev/null 2>&1 || true
+pkill -x pulseaudio >/dev/null 2>&1 || true
+exit "$rc"
