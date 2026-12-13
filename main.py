@@ -1721,10 +1721,10 @@ class JarvisLive:
 
     async def _gw_shutdown_jarvis(self, _args: dict, _ctx: ExecutionContext) -> str:
         self.ui.write_log("SYS: Shutdown requested.")
-        asyncio.create_task(self._perform_shutdown())
+        asyncio.create_task(self._do_shutdown())
         return "Done."
 
-    async def _perform_shutdown(self) -> None:
+    async def _do_shutdown(self) -> None:
         await self._save_session_summary()
         if self.session:
             try:
