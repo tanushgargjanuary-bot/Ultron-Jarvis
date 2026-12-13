@@ -2864,7 +2864,7 @@ def main(argv=None) -> int:
         if wanted and key not in wanted:
             continue
         claim = Claim(key, title, requirement)
-        print(f"\n▸ {key}: {title}")
+        print(f"\n▸ {key}: {title}", flush=True)
         try:
             if key in {"brain", "acts"}:
                 fn(claim, args.live)

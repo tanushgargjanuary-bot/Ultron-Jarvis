@@ -42,6 +42,7 @@ xvfb-run -a dbus-run-session -- bash -Eeuo pipefail -c '
   cleanup() {
     kill "$fixture_pid" "$wm_pid" >/dev/null 2>&1 || true
     pulseaudio -k >/dev/null 2>&1 || true
+    pkill -9 -f "atspi_fixture|pulseaudio" >/dev/null 2>&1 || true
   }
   trap cleanup EXIT
 
@@ -63,6 +64,6 @@ xvfb-run -a dbus-run-session -- bash -Eeuo pipefail -c '
   wmctrl -ia "$fixture_window" || xdotool windowfocus "$fixture_window"
   sleep 1
   xprop -root _NET_ACTIVE_WINDOW
-  python scripts/verify_atspi.py --app "ULTRON CI Accessibility Fixture" --depth 6
-  python scripts/proof_gate.py --json "$REPORT"
+  python -u scripts/verify_atspi.py --app "ULTRON CI Accessibility Fixture" --depth 6
+  timeout -k 5 180s python -u -X faulthandler scripts/proof_gate.py --json "$REPORT"
 '
