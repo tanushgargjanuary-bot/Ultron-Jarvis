@@ -1270,7 +1270,7 @@ class ConfigSandbox(unittest.TestCase):
         cm.CONFIG_FILE.write_text(json.dumps(payload), encoding="utf-8")
 
     def read(self) -> dict:
-        return json.loads(cm.CONFIG_FILE.read_text(encoding="utf-8"))
+        return cm._unprotect_config_secrets(json.loads(cm.CONFIG_FILE.read_text(encoding="utf-8")))
 
 
 class BriefingOptInTests(ConfigSandbox):
