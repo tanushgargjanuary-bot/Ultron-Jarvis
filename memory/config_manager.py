@@ -475,34 +475,29 @@ class _UnreadableConfig(dict):
     """
 
 
-def _protect_config_secrets(data: dict) -> dict:
-    """Return a copy of *data* with API keys DPAPI-protected when supported."""
-    out = secret_store.protect_mapping(data, ("gemini_api_key",))
+def _transform_config_secrets(data: dict, fn) -> dict:
+    """Apply *fn* (protect_mapping or unprotect_mapping) to known secret fields."""
+    out = fn(data, ("gemini_api_key",))
     provs = out.get("providers")
     if isinstance(provs, dict) and isinstance(provs.get("creds"), dict):
-        creds_copy = {}
-        for pid, entry in provs["creds"].items():
-            if isinstance(entry, dict):
-                creds_copy[pid] = secret_store.protect_mapping(entry, ("api_key",))
-            else:
-                creds_copy[pid] = entry
-        out["providers"] = dict(provs, creds=creds_copy)
+        out["providers"] = dict(
+            provs,
+            creds={
+                pid: (fn(entry, ("api_key",)) if isinstance(entry, dict) else entry)
+                for pid, entry in provs["creds"].items()
+            },
+        )
     return out
+
+
+def _protect_config_secrets(data: dict) -> dict:
+    """Return a copy of *data* with API keys DPAPI-protected when supported."""
+    return _transform_config_secrets(data, secret_store.protect_mapping)
 
 
 def _unprotect_config_secrets(data: dict) -> dict:
     """Return a copy of *data* with DPAPI-protected API keys decrypted in memory."""
-    out = secret_store.unprotect_mapping(data, ("gemini_api_key",))
-    provs = out.get("providers")
-    if isinstance(provs, dict) and isinstance(provs.get("creds"), dict):
-        creds_copy = {}
-        for pid, entry in provs["creds"].items():
-            if isinstance(entry, dict):
-                creds_copy[pid] = secret_store.unprotect_mapping(entry, ("api_key",))
-            else:
-                creds_copy[pid] = entry
-        out["providers"] = dict(provs, creds=creds_copy)
-    return out
+    return _transform_config_secrets(data, secret_store.unprotect_mapping)
 
 
 def _load_for_write() -> dict:

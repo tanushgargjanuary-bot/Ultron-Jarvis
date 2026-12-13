@@ -31,7 +31,7 @@ except Exception:
 _OS = platform.system()
 
 
-from ui import C  # noqa: E402
+from ui import C, _mix_colour  # noqa: E402
 
 def qcol(h: str, a: int = 255) -> QColor:
     c = QColor(h); c.setAlpha(a); return c
@@ -92,9 +92,9 @@ class _SysMetrics:
     def __init__(self):
         self.cpu  = 0.0
         self.mem  = 0.0
-        self.net  = 0.0   
-        self.gpu  = -1.0  
-        self.tmp  = -1.0  
+        self.net  = 0.0
+        self.gpu  = -1.0
+        self.tmp  = -1.0
         self._lock = threading.Lock()
         self._last_net = psutil.net_io_counters()
         self._last_net_t = time.time()
@@ -357,9 +357,11 @@ class HudCanvas(QWidget):
 
     def glance(self, dx: float, dy: float, hold: float = 1.1) -> None:
         """Ask the avatar to look somewhere for a moment (see HoloAvatar.glance)."""
+        avatar = getattr(self, "_avatar", None)
+        if avatar is None:
+            return
         try:
-            if self._avatar is not None:
-                self._avatar.glance(dx, dy, hold)
+            avatar.glance(dx, dy, hold)
         except Exception:
             pass
 
@@ -880,4 +882,3 @@ class HudCanvas(QWidget):
             p.fillRect(QRectF(wx0 + i * bw, wy + 20 - hgt, bw - 1, hgt), cl)
 
         p.end()   # end deterministically so the backing store never flushes an active painter
-

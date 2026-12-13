@@ -1049,7 +1049,7 @@ class WiringTests(unittest.TestCase):
 
     def test_main_handles_it_without_a_tool_call(self):
         source = self._main_source()
-        block = source.split('elif name == "daily_digest":', 1)[-1][:400]
+        block = source.split("def _gw_daily_digest(", 1)[-1][:400]
         self.assertIn("digest_mod.build()", block)
         self.assertIn("render_text", block)
 

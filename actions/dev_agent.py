@@ -1423,6 +1423,21 @@ def _test_and_fix(folder: Path, written: dict[str, str], changes: list,
     return problems
 
 
+def rehearse_in_worktree(folder: Path, written: dict[str, str], stack: dict | None) -> dict | None:
+    """Rehearse *written* edits inside an isolated git worktree and run tests."""
+    if not (folder / ".git").exists() or not (stack and stack.get("test_cmd")):
+        return None
+    from core.code_checks import run_tests
+    from core.worktree_isolation import WorktreeSession
+
+    with WorktreeSession(folder) as wt:
+        for rel, content in written.items():
+            dest = wt / rel
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_text(content, encoding="utf-8", newline="")
+        return run_tests(wt, stack)
+
+
 def _improve_folder(folder: Path, instruction: str, player=None) -> str:
     """Plan, back up, write, check, fix, register undo. Runs to completion and
     returns the summary; the caller decides whether that is on a thread."""
@@ -1608,6 +1623,14 @@ def _improve_folder(folder: Path, instruction: str, player=None) -> str:
     still_broken = [rel for rel, text in written.items() if _syntax_error(rel, text)]
     for rel in still_broken:
         _update(file=rel, file_state="broken")
+
+    # Rehearse in an isolated git worktree first when available, then test/fix.
+    try:
+        wt_res = rehearse_in_worktree(folder, written, stack)
+        if wt_res is not None:
+            _log(player, f"Worktree rehearsal: {'passed' if wt_res.get('ok') else 'reported issues'}.")
+    except Exception as exc:
+        _log(player, f"Worktree rehearsal skipped: {str(exc)[:120]}")
 
     # Test the result the way the app will use it, and fix what fails.
     failing = _test_and_fix(folder, written, changes, plan, instruction,

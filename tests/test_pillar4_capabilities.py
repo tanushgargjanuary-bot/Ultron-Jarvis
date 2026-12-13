@@ -1,8 +1,10 @@
 """Tests for Pillar 3 & 4 modules: ui_events, media_control, worktree_isolation, audio_viseme."""
 from __future__ import annotations
 
+import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
@@ -53,6 +55,27 @@ class AudioVisemeTests(unittest.TestCase):
         self.assertGreater(audio_viseme._pcm_level(tone), 0.0)
         frames = audio_viseme._pcm_visemes(tone)
         self.assertGreater(len(frames), 0)
+
+
+class IntegrationWiringTests(unittest.TestCase):
+    def test_open_app_falls_back_to_wait_for_window(self):
+        from actions import open_app
+        logs = []
+        with patch.dict(open_app._LAUNCHERS, {open_app._SYSTEM: lambda *_a, **_kw: True}), \
+             patch("actions.open_app.appidentity.wait_for_launch", return_value=None), \
+             patch("core.ui_events.wait_for_window", return_value="Spotify Free"):
+            open_app._launch_and_verify(SimpleNamespace(write_log=logs.append), "Spotify", "Spotify", set())
+        self.assertTrue(any("Spotify Free" in m for m in logs))
+
+    def test_dev_agent_rehearse_in_worktree_executes_isolated_tests(self):
+        from actions.dev_agent import rehearse_in_worktree
+        res = rehearse_in_worktree(
+            ROOT,
+            {},
+            {"test_cmd": [sys.executable, "-c", "print('ok')"]},
+        )
+        self.assertIsNotNone(res)
+        self.assertTrue(res["ok"])
 
 
 if __name__ == "__main__":
