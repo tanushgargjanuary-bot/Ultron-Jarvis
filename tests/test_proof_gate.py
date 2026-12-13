@@ -240,16 +240,31 @@ class VirtualAudioProofTests(unittest.TestCase):
     def test_capture_virtual_audio_bounds_stalled_playrec_and_falls_back(self):
         import numpy as np
 
-        class FakeInputStream:
-            def __init__(self, **kwargs):
-                self.cb = kwargs["callback"]
+        class FakeRawInputStream:
+            def __init__(self, **_kwargs):
+                pass
 
             def __enter__(self):
-                self.cb(np.full((48000, 1), 1024, dtype=np.int16), 48000, None, None)
                 return self
 
             def __exit__(self, *_args):
                 return False
+
+            def read(self, frames):
+                return np.full(frames, 1024, dtype=np.int16).tobytes(), False
+
+        class FakeRawOutputStream:
+            def __init__(self, **_kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def write(self, _data):
+                return None
 
         class StalledPlayrecSoundDevice:
             @staticmethod
@@ -265,15 +280,8 @@ class VirtualAudioProofTests(unittest.TestCase):
             def playrec(*_args, **_kwargs):
                 raise TimeoutError("simulated C stall")
 
-            InputStream = FakeInputStream
-
-            @staticmethod
-            def play(*_args, **_kwargs):
-                return None
-
-            @staticmethod
-            def sleep(_ms):
-                return None
+            RawInputStream = FakeRawInputStream
+            RawOutputStream = FakeRawOutputStream
 
         samples = np.full(2400, 1024, dtype=np.int16)
         _in_d, _out_d, captured, peak = self.gate._capture_virtual_audio(

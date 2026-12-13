@@ -69,9 +69,16 @@ timeout -k 10 240s xvfb-run -a dbus-run-session -- bash -Eeuo pipefail -c '
   sleep 1
   xprop -root _NET_ACTIVE_WINDOW
   python -u scripts/verify_atspi.py --app "ULTRON CI Accessibility Fixture" --depth 6
+  echo "--- audio route diagnostics ---"
+  pactl info | grep -E "Server Name|Default Sink|Default Source|Sample Specification" || true
+  pactl list short sinks || true
+  pactl list short sources || true
+  timeout -k 2 8s python -u -c "import sounddevice as sd, numpy as np; print('hostapis:', sd.query_hostapis()); print('devices:', [(i, d['name'], d['max_input_channels'], d['max_output_channels']) for i, d in enumerate(sd.query_devices())])" || echo "audio query failed/timed out"
+  timeout -k 2 8s python -u -c "import sounddevice as sd, numpy as np; buf = (np.zeros(4800, dtype=np.int16)).tobytes(); st = sd.RawOutputStream(samplerate=24000, channels=1, dtype='int16', blocksize=1024, latency='high', device='pulse'); st.start(); st.write(buf); st.stop(); st.close(); print('RawOutputStream OK')" || echo "RawOutputStream failed/timed out"
   python -u -X faulthandler scripts/proof_gate.py --json "$REPORT"
 '
 rc=$?
+cat /tmp/ultron-pulseaudio.log >&2 || true
 pkill -x Xvfb >/dev/null 2>&1 || true
 pkill -x pulseaudio >/dev/null 2>&1 || true
 exit "$rc"

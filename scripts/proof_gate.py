@@ -305,29 +305,49 @@ def _run_bounded(fn, timeout_s: float, label: str):
 
 
 def _record_split_virtual_audio(sd, np, playback, sample_rate: int, input_index: int, output_index: int):
-    """Separate InputStream + OutputStream fallback when duplex sd.playrec stalls under ALSA-pulse."""
+    """Blocking RawInputStream + RawOutputStream fallback when duplex sd.playrec stalls."""
+    import threading
+
     total_frames = int(len(playback))
-    chunks: list = []
+    chunk_frames = 1024
+    captured_bytes = bytearray()
+    err: list[BaseException] = []
 
-    def _in_cb(indata, frames, _time_info, _status) -> None:
-        del frames
-        chunks.append(indata.copy())
+    def _reader() -> None:
+        try:
+            with sd.RawInputStream(
+                samplerate=sample_rate,
+                channels=1,
+                dtype="int16",
+                blocksize=chunk_frames,
+                latency="high",
+                device=input_index,
+            ) as in_stream:
+                remaining = total_frames
+                while remaining > 0:
+                    data, _overflow = in_stream.read(min(chunk_frames, remaining))
+                    captured_bytes.extend(bytes(data))
+                    remaining -= min(chunk_frames, remaining)
+        except BaseException as exc:
+            err.append(exc)
 
-    in_stream = sd.InputStream(
+    t = threading.Thread(target=_reader, daemon=True)
+    t.start()
+    time.sleep(0.15)
+    raw_out = np.asarray(playback, dtype="<i2").tobytes()
+    with sd.RawOutputStream(
         samplerate=sample_rate,
         channels=1,
         dtype="int16",
-        device=input_index,
-        callback=_in_cb,
-    )
-    with in_stream:
-        sd.play(playback, samplerate=sample_rate, device=output_index, blocking=True)
-        deadline = time.monotonic() + 2.0
-        while sum(len(c) for c in chunks) < total_frames and time.monotonic() < deadline:
-            sd.sleep(50)
-    if not chunks:
-        return np.zeros(0, dtype=np.int16)
-    return np.concatenate(chunks, axis=0)[:total_frames]
+        blocksize=chunk_frames,
+        latency="high",
+        device=output_index,
+    ) as out_stream:
+        out_stream.write(raw_out)
+    t.join(timeout=5.0)
+    if err:
+        raise err[0]
+    return np.frombuffer(bytes(captured_bytes), dtype="<i2")
 
 
 def _capture_virtual_audio(sd, np, samples, sample_rate: int):
@@ -339,7 +359,7 @@ def _capture_virtual_audio(sd, np, samples, sample_rate: int):
         raise RuntimeError(f"virtual input has no capture channel: {input_device.get('name')}")
     if int(output_device.get("max_output_channels") or 0) < 1:
         raise RuntimeError(f"virtual output has no playback channel: {output_device.get('name')}")
-    timeout_s = max(20.0, len(playback) / float(sample_rate) + 12.0)
+    timeout_s = max(12.0, len(playback) / float(sample_rate) + 8.0)
 
     def _duplex():
         return sd.playrec(
@@ -348,13 +368,20 @@ def _capture_virtual_audio(sd, np, samples, sample_rate: int):
             channels=1,
             dtype="int16",
             blocking=True,
+            blocksize=1024,
+            latency="high",
             device=(input_index, output_index),
         )
 
     try:
         recorded = _run_bounded(_duplex, timeout_s, "sd.playrec loopback")
     except TimeoutError:
-        if not (hasattr(sd, "InputStream") and hasattr(sd, "play")):
+        try:
+            if hasattr(sd, "stop"):
+                sd.stop()
+        except Exception:
+            pass
+        if not (hasattr(sd, "RawInputStream") and hasattr(sd, "RawOutputStream")):
             raise
         recorded = _run_bounded(
             lambda: _record_split_virtual_audio(
