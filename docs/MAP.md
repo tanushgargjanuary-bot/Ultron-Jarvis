@@ -266,7 +266,7 @@ edit the module docstring instead and run it again.
 | `verify_display.py` | 162 | Does the window actually draw? Render it and look at the pixels. | test_suite_algorithms |
 | `verify_windows.py` | 386 | What only real Windows can answer, asked on real Windows. | test_suite_algorithms, test_ui_bridge |
 
-## `tests/` — 152 modules, 40,550 lines
+## `tests/` — 152 modules, 40,551 lines
 
 | Module | Lines | What it is | Test |
 |---|---|---|---|
@@ -358,7 +358,7 @@ edit the module docstring instead and run it again.
 | `test_persona_switch_settings.py` | 186 | Switching persona or theme: what is saved, what is kept, and what the window says. | test_persona_switch_settings |
 | `test_personas.py` | 43 | Tests for persona names, labels, and prompts. | — |
 | `test_philosophy.py` | 286 | The minds Ultron thinks with, and the three things that make them safe. | test_philosophy |
-| `test_pillar4_capabilities.py` | 81 | Tests for Pillar 3 & 4 modules: ui_events, media_control, worktree_isolation, audio_viseme. | — |
+| `test_pillar4_capabilities.py` | 82 | Tests for Pillar 3 & 4 modules: ui_events, media_control, worktree_isolation, audio_viseme. | — |
 | `test_piper_download.py` | 197 | `providers/tts_piper.py` `download`: a voice is listed as installed only when both of its files are whole. | — |
 | `test_plan_state.py` | 260 | A plan must survive a restart. These tests kill the process and start it again. | — |
 | `test_plugins_bundle.py` | 262 | Tests for the twelve shipped plugins, run through the real plugin loader. | — |
