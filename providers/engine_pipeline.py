@@ -11,3 +11,7 @@ from core.orchestrator import *  # noqa: F401, F403
 from core.orchestrator import PipelineEngine, _speakable  # noqa: F401
 
 __all__ = getattr(_impl, "__all__", [n for n in dir(_impl) if not n.startswith("_")])
+
+
+def __getattr__(name: str):
+    return getattr(_impl, name)

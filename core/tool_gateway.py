@@ -187,6 +187,39 @@ class ToolGateway:
             return await res
         return res
 
+    async def _run_sync(self, loop, fn: Callable[[], Any], timeout_s: float) -> Any:
+        coro = loop.run_in_executor(None, fn)
+        return (await asyncio.wait_for(coro, timeout=timeout_s) if timeout_s > 0 else await coro) or "Done."
+
+    async def _invoke(
+        self,
+        name: str,
+        args: dict[str, Any],
+        ctx: ExecutionContext,
+        mcp_tools: dict[str, dict[str, Any]] | None,
+        action_registry: Any,
+        plugin_registry: Any,
+        action_ctx: dict[str, Any] | None,
+        plugin_player: Any,
+    ) -> tuple[str, str | None, Any]:
+        loop = asyncio.get_running_loop()
+        if name in self._inline:
+            handler, sched = self._inline[name]
+            return "inline", sched, await self._run_handler(lambda: handler(args, ctx), ctx.timeout_s)
+        if mcp_tools and name in mcp_tools:
+            return "mcp", None, await self._run_sync(loop, lambda: mcp_tools[name]["handler"](args), ctx.timeout_s)
+        if action_registry is not None and action_registry.has(name):
+            sched = action_registry.scheduling(name)
+            return "action", sched, await self._run_sync(
+                loop, lambda: action_registry.run(name, args, action_ctx or {}), ctx.timeout_s
+            )
+        if plugin_registry is not None and plugin_registry.has(name):
+            sched = plugin_registry.scheduling(name)
+            return "plugin", sched, await self._run_sync(
+                loop, lambda: plugin_registry.run(name, args, player=plugin_player, session_memory=None), ctx.timeout_s
+            )
+        return "unknown", None, f"Unknown tool: {name}"
+
     async def dispatch(
         self,
         name: str,
@@ -210,61 +243,15 @@ class ToolGateway:
         if ctx.is_cancelled:
             msg = outcome.failed(name, "cancelled", correlation_id=ctx.correlation_id)
             audit_line = action_audit.after_action(name, args, msg)
-            self._telemetry.append(
-                TelemetryEvent(ctx.correlation_id, name, "gateway", outcome.FAILED, 0.0)
-            )
-            return parse_outcome(
-                msg, duration_ms=0.0, correlation_id=ctx.correlation_id,
-                audit_line=audit_line, failed_exc=False,
-            )
+            self._telemetry.append(TelemetryEvent(ctx.correlation_id, name, "gateway", outcome.FAILED, 0.0))
+            return parse_outcome(msg, duration_ms=0.0, correlation_id=ctx.correlation_id, audit_line=audit_line)
 
         t0 = time.monotonic()
-        source = "unknown"
-        sched: str | None = None
-        failed_exc = False
-        raw_result: Any = "Done."
-        loop = asyncio.get_running_loop()
-
+        source, sched, failed_exc, raw_result = "unknown", None, False, "Done."
         try:
-            if name in self._inline:
-                source = "inline"
-                handler, sched = self._inline[name]
-                raw_result = await self._run_handler(
-                    lambda: handler(args, ctx), ctx.timeout_s
-                )
-            elif mcp_tools and name in mcp_tools:
-                source = "mcp"
-                row = mcp_tools[name]
-                coro = loop.run_in_executor(None, lambda: row["handler"](args))
-                raw_result = (
-                    await asyncio.wait_for(coro, timeout=ctx.timeout_s)
-                    if ctx.timeout_s > 0 else await coro
-                ) or "Done."
-            elif action_registry is not None and action_registry.has(name):
-                source = "action"
-                sched = action_registry.scheduling(name)
-                coro = loop.run_in_executor(
-                    None, lambda: action_registry.run(name, args, action_ctx or {})
-                )
-                raw_result = (
-                    await asyncio.wait_for(coro, timeout=ctx.timeout_s)
-                    if ctx.timeout_s > 0 else await coro
-                ) or "Done."
-            elif plugin_registry is not None and plugin_registry.has(name):
-                source = "plugin"
-                sched = plugin_registry.scheduling(name)
-                coro = loop.run_in_executor(
-                    None,
-                    lambda: plugin_registry.run(
-                        name, args, player=plugin_player, session_memory=None
-                    ),
-                )
-                raw_result = (
-                    await asyncio.wait_for(coro, timeout=ctx.timeout_s)
-                    if ctx.timeout_s > 0 else await coro
-                ) or "Done."
-            else:
-                raw_result = f"Unknown tool: {name}"
+            source, sched, raw_result = await self._invoke(
+                name, args, ctx, mcp_tools, action_registry, plugin_registry, action_ctx, plugin_player
+            )
         except asyncio.TimeoutError as exc:
             failed_exc = True
             failures.note(f"tool.{name}", exc)

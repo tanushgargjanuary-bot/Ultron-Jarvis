@@ -141,6 +141,7 @@ def _get_root_disk_status() -> tuple[float | None, float | None]:
 def get_power_session_status() -> dict:
     """Return AC power, battery-saver, and lock-state telemetry without subprocesses."""
     battery_percent, battery_plugged = _get_battery_status()
+    ac_online: bool | None = battery_plugged
     battery_saver: bool | None = None
     battery_life_sec: int | None = None
     desktop_locked: bool | None = None
@@ -160,9 +161,7 @@ def get_power_session_status() -> dict:
             sps = _SYSTEM_POWER_STATUS()
             if ctypes.windll.kernel32.GetSystemPowerStatus(ctypes.byref(sps)):
                 if sps.ACLineStatus in (0, 1):
-                    battery_plugged = bool(sps.ACLineStatus)
-                if 0 <= sps.BatteryLifePercent <= 100:
-                    battery_percent = float(sps.BatteryLifePercent)
+                    ac_online = bool(sps.ACLineStatus)
                 battery_saver = bool(sps.SystemStatusFlag & 1)
                 if sps.BatteryLifeTime != 0xFFFFFFFF:
                     battery_life_sec = int(sps.BatteryLifeTime)
@@ -182,6 +181,7 @@ def get_power_session_status() -> dict:
     return {
         "battery_percent": battery_percent,
         "battery_plugged": battery_plugged,
+        "ac_online": ac_online,
         "battery_saver": battery_saver,
         "battery_life_sec": battery_life_sec,
         "desktop_locked": desktop_locked,

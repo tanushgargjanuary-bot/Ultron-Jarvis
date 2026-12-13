@@ -1653,123 +1653,125 @@ class JarvisLive:
         from core.custom_gate import dispatch
         return await dispatch(fc, self._execute_tool_approved, self.ui, types.FunctionResponse)
 
+    async def _gw_recall_memory(self, args: dict, _ctx: ExecutionContext) -> str:
+        return search_memory(str(args.get("query") or ""), limit=8)
+
+    async def _gw_tools_status(self, args: dict, _ctx: ExecutionContext) -> str:
+        from core import tool_catalog
+        wanted = str(args.get("tool") or "").strip()
+        if wanted:
+            return tool_catalog.describe(wanted)
+        entries = tool_catalog.build()
+        return tool_catalog.render_text(entries) + "\n\n" + tool_usage.render([e.name for e in entries])
+
+    async def _gw_daily_digest(self, _args: dict, _ctx: ExecutionContext) -> str:
+        from core import digest as digest_mod
+        report = digest_mod.build()
+        return digest_mod.render_text(report) + "\n\nSpoken version: " + digest_mod.render_speech(report)
+
+    async def _gw_undo(self, args: dict, _ctx: ExecutionContext) -> str:
+        return await asyncio.to_thread(undo_stack.undo_command, str(args.get("action", "")).lower().strip())
+
+    async def _gw_screen_process(self, args: dict, _ctx: ExecutionContext) -> str:
+        now = time.monotonic()
+        cooldown = 4.0
+        if self._vision_busy or (now - self._vision_last_time) < cooldown:
+            wait = max(0, cooldown - (now - self._vision_last_time))
+            print(f"[Vision] ⏳ Cooldown active ({wait:.1f}s remaining) — ignoring duplicate call")
+            return "Vision is still processing the previous request. I will not call this again."
+        self._vision_busy = True
+        self._vision_last_time = now
+        angle = str(args.get("angle") or "screen").lower()
+        user_text = str(args.get("text") or "What do you see?")
+        if angle == "camera":
+            img_b, mime_t = await asyncio.to_thread(_capture_camera)
+            self.ui.start_camera_stream()
+            self._vision_cam_active = True
+            print(f"[Vision] 📷 Camera: {len(img_b):,} bytes")
+            stall = "camera"
+        else:
+            img_b, mime_t = await asyncio.to_thread(_capture_screen)
+            print(f"[Vision] 🖥️  Screen: {len(img_b):,} bytes")
+            stall = "screen"
+        self._pending_vision = (img_b, mime_t, user_text, angle)
+        return (
+            f"[VISION_ACTIVE] {stall.capitalize()} captured and attached to this "
+            f"same exchange. Do not acknowledge and do not answer yet — the image "
+            f"is arriving with this result. Reply once, from what you actually see in it."
+        )
+
+    async def _gw_close_camera(self, _args: dict, _ctx: ExecutionContext) -> str:
+        self.ui.stop_camera_stream()
+        return "Camera closed."
+
+    async def _gw_system_status(self, _args: dict, _ctx: ExecutionContext) -> str:
+        return str(await asyncio.to_thread(get_system_status))
+
+    async def _gw_manage_monitor(self, args: dict, _ctx: ExecutionContext) -> str:
+        action = str(args.get("action") or "").lower().strip()
+        topic = str(args.get("topic") or "").strip()
+        if action == "add" and topic:
+            return await asyncio.to_thread(add_monitor, topic)
+        if action == "remove" and topic:
+            return await asyncio.to_thread(remove_monitor, topic)
+        if action == "list":
+            topics = await asyncio.to_thread(list_monitors)
+            return ("Monitoring: " + ", ".join(topics)) if topics else "No topics are being monitored."
+        return "Specify action (add/remove/list) and a topic."
+
+    async def _gw_shutdown_jarvis(self, _args: dict, _ctx: ExecutionContext) -> str:
+        self.ui.write_log("SYS: Shutdown requested.")
+        asyncio.create_task(self._do_shutdown())
+        return "Done."
+
+    async def _do_shutdown(self) -> None:
+        await self._save_session_summary()
+        if self.session:
+            try:
+                await self.session.send_client_content(
+                    turns={"role": "user", "parts": [{"text": "Say a brief natural goodbye to the user."}]},
+                    turn_complete=True,
+                )
+            except Exception:
+                pass
+        await asyncio.sleep(1.5)
+        try:
+            await asyncio.to_thread(_mcp.close_all, getattr(self, "_mcp_clients", []))
+        except Exception as error:
+            print(f"[MCP] shutdown cleanup failed: {error}")
+        _boot_guard("mark_healthy")
+        import os as _os
+        _os._exit(0)
+
     def _build_gateway(self) -> ToolGateway:
         """Build the unified capability gateway with session-bound inline handlers."""
         gw = ToolGateway()
-
-        async def _recall_memory(args: dict, _ctx: ExecutionContext) -> str:
-            return search_memory(str(args.get("query") or ""), limit=8)
-
-        async def _tools_status(args: dict, _ctx: ExecutionContext) -> str:
-            from core import tool_catalog
-            wanted = str(args.get("tool") or "").strip()
-            if wanted:
-                return tool_catalog.describe(wanted)
-            entries = tool_catalog.build()
-            return (
-                tool_catalog.render_text(entries)
-                + "\n\n"
-                + tool_usage.render([entry.name for entry in entries])
-            )
-
-        async def _daily_digest(_args: dict, _ctx: ExecutionContext) -> str:
-            from core import digest as digest_mod
-            report = digest_mod.build()
-            return (
-                digest_mod.render_text(report)
-                + "\n\nSpoken version: "
-                + digest_mod.render_speech(report)
-            )
-
-        async def _undo(args: dict, _ctx: ExecutionContext) -> str:
-            action = str(args.get("action", "")).lower().strip()
-            return await asyncio.to_thread(undo_stack.undo_command, action)
-
-        async def _screen_process(args: dict, _ctx: ExecutionContext) -> str:
-            now = time.monotonic()
-            cooldown = 4.0
-            if self._vision_busy or (now - self._vision_last_time) < cooldown:
-                wait = max(0, cooldown - (now - self._vision_last_time))
-                print(f"[Vision] ⏳ Cooldown active ({wait:.1f}s remaining) — ignoring duplicate call")
-                return "Vision is still processing the previous request. I will not call this again."
-            self._vision_busy = True
-            self._vision_last_time = now
-            angle = str(args.get("angle") or "screen").lower()
-            user_text = str(args.get("text") or "What do you see?")
-            if angle == "camera":
-                img_b, mime_t = await asyncio.to_thread(_capture_camera)
-                self.ui.start_camera_stream()
-                self._vision_cam_active = True
-                print(f"[Vision] 📷 Camera: {len(img_b):,} bytes")
-                stall = "camera"
-            else:
-                img_b, mime_t = await asyncio.to_thread(_capture_screen)
-                print(f"[Vision] 🖥️  Screen: {len(img_b):,} bytes")
-                stall = "screen"
-            self._pending_vision = (img_b, mime_t, user_text, angle)
-            return (
-                f"[VISION_ACTIVE] {stall.capitalize()} captured and attached to this "
-                f"same exchange. Do not acknowledge and do not answer yet — the image "
-                f"is arriving with this result. Reply once, from what you actually see in it."
-            )
-
-        async def _close_camera(_args: dict, _ctx: ExecutionContext) -> str:
-            self.ui.stop_camera_stream()
-            return "Camera closed."
-
-        async def _system_status(_args: dict, _ctx: ExecutionContext) -> str:
-            return str(await asyncio.to_thread(get_system_status))
-
-        async def _manage_monitor(args: dict, _ctx: ExecutionContext) -> str:
-            action = str(args.get("action") or "").lower().strip()
-            topic = str(args.get("topic") or "").strip()
-            if action == "add" and topic:
-                return await asyncio.to_thread(add_monitor, topic)
-            if action == "remove" and topic:
-                return await asyncio.to_thread(remove_monitor, topic)
-            if action == "list":
-                topics = await asyncio.to_thread(list_monitors)
-                return ("Monitoring: " + ", ".join(topics)) if topics else "No topics are being monitored."
-            return "Specify action (add/remove/list) and a topic."
-
-        async def _shutdown_jarvis(_args: dict, _ctx: ExecutionContext) -> str:
-            self.ui.write_log("SYS: Shutdown requested.")
-
-            async def _do_shutdown():
-                await self._save_session_summary()
-                if self.session:
-                    try:
-                        await self.session.send_client_content(
-                            turns={"role": "user", "parts": [{"text": "Say a brief natural goodbye to the user."}]},
-                            turn_complete=True,
-                        )
-                    except Exception:
-                        pass
-                await asyncio.sleep(1.5)
-                try:
-                    await asyncio.to_thread(_mcp.close_all, getattr(self, "_mcp_clients", []))
-                except Exception as error:
-                    print(f"[MCP] shutdown cleanup failed: {error}")
-                _boot_guard("mark_healthy")
-                import os as _os
-                _os._exit(0)
-
-            asyncio.create_task(_do_shutdown())
-            return "Done."
-
         for tool_name, fn in (
-            ("recall_memory", _recall_memory),
-            ("tools_status", _tools_status),
-            ("daily_digest", _daily_digest),
-            ("undo", _undo),
-            ("screen_process", _screen_process),
-            ("close_camera", _close_camera),
-            ("system_status", _system_status),
-            ("manage_monitor", _manage_monitor),
-            ("shutdown_jarvis", _shutdown_jarvis),
+            ("recall_memory", self._gw_recall_memory),
+            ("tools_status", self._gw_tools_status),
+            ("daily_digest", self._gw_daily_digest),
+            ("undo", self._gw_undo),
+            ("screen_process", self._gw_screen_process),
+            ("close_camera", self._gw_close_camera),
+            ("system_status", self._gw_system_status),
+            ("manage_monitor", self._gw_manage_monitor),
+            ("shutdown_jarvis", self._gw_shutdown_jarvis),
         ):
             gw.register_inline(tool_name, fn)
         return gw
+
+    def _prepare_action_args(self, name: str, args: dict) -> None:
+        if name == "file_processor" and not args.get("file_path") and self.ui.current_file:
+            args["file_path"] = self.ui.current_file
+        if (
+            name == "dev_agent"
+            and not args.get("folder")
+            and self.ui.current_file
+            and Path(self.ui.current_file).is_dir()
+            and str(args.get("mode") or "").lower() != "status"
+        ):
+            args["folder"] = self.ui.current_file
+            args["mode"] = "improve"
 
     async def _execute_tool_approved(self, fc) -> "types.FunctionResponse":
         """Execute one approved action through ToolGateway and publish its result."""
@@ -1800,17 +1802,7 @@ class JarvisLive:
                 self.ui.set_state("LISTENING")
             return types.FunctionResponse(id=fc.id, name=name, response=write_outcome)
 
-        if name == "file_processor" and not args.get("file_path") and self.ui.current_file:
-            args["file_path"] = self.ui.current_file
-        if (
-            name == "dev_agent"
-            and not args.get("folder")
-            and self.ui.current_file
-            and Path(self.ui.current_file).is_dir()
-            and str(args.get("mode") or "").lower() != "status"
-        ):
-            args["folder"] = self.ui.current_file
-            args["mode"] = "improve"
+        self._prepare_action_args(name, args)
 
         gateway = getattr(self, "_gateway", None)
         if gateway is None:

@@ -297,6 +297,12 @@ def _launch_and_verify(player, spoken: str, launcher_name: str,
             _log(player, f"ULTRON: {appeared.label} is open.")
             return
 
+        from core import ui_events
+        win_title = ui_events.wait_for_window(spoken, timeout_s=min(2.0, _LAUNCH_TIMEOUT))
+        if win_title:
+            _log(player, f"ULTRON: {spoken} window is open ({win_title}).")
+            return
+
         if not requested:
             trouble = (f"{spoken} could not be started - nothing on this system "
                        f"answers to that name, so it may not be installed")

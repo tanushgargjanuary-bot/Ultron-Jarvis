@@ -281,6 +281,75 @@ def _select_virtual_audio_devices(sd):
     return _pulse_device_pair(devices, hostapis, candidates)
 
 
+def _run_bounded(fn, timeout_s: float, label: str):
+    """Run a blocking step in a daemon thread so a C/FFI stall cannot freeze the gate."""
+    import threading
+
+    box: list[object] = []
+    err: list[BaseException] = []
+
+    def _target() -> None:
+        try:
+            box.append(fn())
+        except BaseException as exc:
+            err.append(exc)
+
+    worker = threading.Thread(target=_target, daemon=True)
+    worker.start()
+    worker.join(timeout=timeout_s)
+    if worker.is_alive():
+        raise TimeoutError(f"{label} timed out after {timeout_s:.0f}s")
+    if err:
+        raise err[0]
+    return box[0]
+
+
+def _record_split_virtual_audio(sd, np, playback, sample_rate: int, input_index: int, output_index: int):
+    """Blocking RawInputStream + RawOutputStream fallback when duplex sd.playrec stalls."""
+    import threading
+
+    total_frames = int(len(playback))
+    chunk_frames = 1024
+    captured_bytes = bytearray()
+    err: list[BaseException] = []
+
+    def _reader() -> None:
+        try:
+            with sd.RawInputStream(
+                samplerate=sample_rate,
+                channels=1,
+                dtype="int16",
+                blocksize=chunk_frames,
+                latency="high",
+                device=input_index,
+            ) as in_stream:
+                remaining = total_frames
+                while remaining > 0:
+                    data, _overflow = in_stream.read(min(chunk_frames, remaining))
+                    captured_bytes.extend(bytes(data))
+                    remaining -= min(chunk_frames, remaining)
+        except BaseException as exc:
+            err.append(exc)
+
+    t = threading.Thread(target=_reader, daemon=True)
+    t.start()
+    time.sleep(0.15)
+    raw_out = np.asarray(playback, dtype="<i2").tobytes()
+    with sd.RawOutputStream(
+        samplerate=sample_rate,
+        channels=1,
+        dtype="int16",
+        blocksize=chunk_frames,
+        latency="high",
+        device=output_index,
+    ) as out_stream:
+        out_stream.write(raw_out)
+    t.join(timeout=5.0)
+    if err:
+        raise err[0]
+    return np.frombuffer(bytes(captured_bytes), dtype="<i2")
+
+
 def _capture_virtual_audio(sd, np, samples, sample_rate: int):
     """Play the fixture into the named PulseAudio sink and capture its monitor."""
     padding = np.zeros(int(sample_rate * 1.0), dtype=np.int16)
@@ -290,14 +359,37 @@ def _capture_virtual_audio(sd, np, samples, sample_rate: int):
         raise RuntimeError(f"virtual input has no capture channel: {input_device.get('name')}")
     if int(output_device.get("max_output_channels") or 0) < 1:
         raise RuntimeError(f"virtual output has no playback channel: {output_device.get('name')}")
-    recorded = sd.playrec(
-        playback,
-        samplerate=sample_rate,
-        channels=1,
-        dtype="int16",
-        blocking=True,
-        device=(input_index, output_index),
-    )
+    timeout_s = max(12.0, len(playback) / float(sample_rate) + 8.0)
+
+    def _duplex():
+        return sd.playrec(
+            playback,
+            samplerate=sample_rate,
+            channels=1,
+            dtype="int16",
+            blocking=True,
+            blocksize=1024,
+            latency="high",
+            device=(input_index, output_index),
+        )
+
+    try:
+        recorded = _run_bounded(_duplex, timeout_s, "sd.playrec loopback")
+    except TimeoutError:
+        try:
+            if hasattr(sd, "stop"):
+                sd.stop()
+        except Exception:
+            pass
+        if not (hasattr(sd, "RawInputStream") and hasattr(sd, "RawOutputStream")):
+            raise
+        recorded = _run_bounded(
+            lambda: _record_split_virtual_audio(
+                sd, np, playback, sample_rate, input_index, output_index
+            ),
+            timeout_s,
+            "sounddevice split-stream loopback",
+        )
     captured = np.asarray(recorded).reshape(-1)
     if not captured.size:
         raise RuntimeError("PulseAudio monitor returned no samples")
@@ -353,35 +445,51 @@ def _virtual_audio_roundtrip() -> dict:
         return _VIRTUAL_AUDIO_EVIDENCE
 
     import asyncio
+    import faulthandler
     import numpy as np
     import sounddevice as sd
     from providers import registry
 
-    sink, source = _virtual_audio_route()
-    tts, stt = _virtual_audio_providers(registry)
-    pcm = asyncio.run(_synthesize_virtual_phrase(tts))
-    if not pcm:
-        raise RuntimeError("System TTS returned no PCM samples")
-    samples = np.frombuffer(pcm, dtype=np.int16)
-    if not samples.size or int(np.max(np.abs(samples.astype(np.int32)))) < 100:
-        raise RuntimeError("System TTS returned digital silence")
-
-    sample_rate = 24_000
-    input_device, output_device, captured, input_peak = _capture_virtual_audio(
-        sd, np, samples, sample_rate)
+    faulthandler.dump_traceback_later(25, repeat=True)
     try:
-        transcript = _transcribe_virtual_audio(stt, captured, sample_rate)
-    except RuntimeError as exc:
+        sink, source = _virtual_audio_route()
+        tts, stt = _virtual_audio_providers(registry)
+        pcm = _run_bounded(
+            lambda: asyncio.run(_synthesize_virtual_phrase(tts)),
+            20.0,
+            "system TTS synthesis",
+        )
+        if not pcm:
+            raise RuntimeError("System TTS returned no PCM samples")
+        samples = np.frombuffer(pcm, dtype=np.int16)
+        if not samples.size or int(np.max(np.abs(samples.astype(np.int32)))) < 100:
+            raise RuntimeError("System TTS returned digital silence")
+        print(f"    [virtual-audio] route={sink}->{source}, synth={samples.size} samples", flush=True)
+
+        sample_rate = 24_000
+        input_device, output_device, captured, input_peak = _capture_virtual_audio(
+            sd, np, samples, sample_rate)
+        print(f"    [virtual-audio] captured={captured.size} samples (peak={input_peak})", flush=True)
         try:
-            hostapis = sd.query_hostapis()
-            input_api = hostapis[int(input_device.get("hostapi") or 0)].get("name", "unknown")
-            output_api = hostapis[int(output_device.get("hostapi") or 0)].get("name", "unknown")
-        except Exception:
-            input_api = output_api = "unknown"
-        raise RuntimeError(
-            f"{exc}; input={input_device.get('name')!r} ({input_api}), "
-            f"output={output_device.get('name')!r} ({output_api})"
-        ) from exc
+            transcript = _run_bounded(
+                lambda: _transcribe_virtual_audio(stt, captured, sample_rate),
+                90.0,
+                "Whisper transcription",
+            )
+        except RuntimeError as exc:
+            try:
+                hostapis = sd.query_hostapis()
+                input_api = hostapis[int(input_device.get("hostapi") or 0)].get("name", "unknown")
+                output_api = hostapis[int(output_device.get("hostapi") or 0)].get("name", "unknown")
+            except Exception:
+                input_api = output_api = "unknown"
+            raise RuntimeError(
+                f"{exc}; input={input_device.get('name')!r} ({input_api}), "
+                f"output={output_device.get('name')!r} ({output_api})"
+            ) from exc
+        print("    [virtual-audio] transcription complete", flush=True)
+    finally:
+        faulthandler.cancel_dump_traceback_later()
     _VIRTUAL_AUDIO_EVIDENCE = {
         "sink": sink,
         "source": source,
@@ -2864,7 +2972,7 @@ def main(argv=None) -> int:
         if wanted and key not in wanted:
             continue
         claim = Claim(key, title, requirement)
-        print(f"\n▸ {key}: {title}")
+        print(f"\n▸ {key}: {title}", flush=True)
         try:
             if key in {"brain", "acts"}:
                 fn(claim, args.live)

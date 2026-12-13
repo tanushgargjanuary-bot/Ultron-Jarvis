@@ -47,7 +47,10 @@ def media_control(parameters: dict | None = None) -> str:
 
 TOOL = {
     "name": "media_control",
-    "description": "Control media playback and system volume (play_pause, next, previous, stop, mute, volume_up, volume_down).",
+    "description": (
+        "Use when the user asks to pause, play, skip, rewind, stop media, mute, or adjust volume "
+        "(play_pause, next, previous, stop, mute, volume_up, volume_down)."
+    ),
     "tier": "routine",
     "parameters": {
         "type": "OBJECT",

@@ -1049,7 +1049,7 @@ class WiringTests(unittest.TestCase):
 
     def test_main_handles_it_without_a_tool_call(self):
         source = self._main_source()
-        block = source.split('elif name == "daily_digest":', 1)[-1][:400]
+        block = source.split("def _gw_daily_digest(", 1)[-1][:400]
         self.assertIn("digest_mod.build()", block)
         self.assertIn("render_text", block)
 
@@ -1270,7 +1270,7 @@ class ConfigSandbox(unittest.TestCase):
         cm.CONFIG_FILE.write_text(json.dumps(payload), encoding="utf-8")
 
     def read(self) -> dict:
-        return json.loads(cm.CONFIG_FILE.read_text(encoding="utf-8"))
+        return cm._unprotect_config_secrets(json.loads(cm.CONFIG_FILE.read_text(encoding="utf-8")))
 
 
 class BriefingOptInTests(ConfigSandbox):
