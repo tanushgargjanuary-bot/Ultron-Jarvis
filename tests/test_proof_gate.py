@@ -237,6 +237,51 @@ class VirtualAudioProofTests(unittest.TestCase):
         self.assertTrue(FakeSoundDevice.playrec_kwargs["blocking"])
         self.assertEqual(FakeSoundDevice.playrec_kwargs["samplerate"], 24_000)
 
+    def test_capture_virtual_audio_bounds_stalled_playrec_and_falls_back(self):
+        import numpy as np
+
+        class FakeInputStream:
+            def __init__(self, **kwargs):
+                self.cb = kwargs["callback"]
+
+            def __enter__(self):
+                self.cb(np.full((48000, 1), 1024, dtype=np.int16), 48000, None, None)
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+        class StalledPlayrecSoundDevice:
+            @staticmethod
+            def query_devices():
+                return [{"name": "pulse", "hostapi": 0,
+                         "max_input_channels": 1, "max_output_channels": 1}]
+
+            @staticmethod
+            def query_hostapis():
+                return [{"name": "ALSA"}]
+
+            @staticmethod
+            def playrec(*_args, **_kwargs):
+                raise TimeoutError("simulated C stall")
+
+            InputStream = FakeInputStream
+
+            @staticmethod
+            def play(*_args, **_kwargs):
+                return None
+
+            @staticmethod
+            def sleep(_ms):
+                return None
+
+        samples = np.full(2400, 1024, dtype=np.int16)
+        _in_d, _out_d, captured, peak = self.gate._capture_virtual_audio(
+            StalledPlayrecSoundDevice, np, samples, 24_000
+        )
+        self.assertGreater(captured.size, 0)
+        self.assertEqual(peak, 1024)
+
 
 class LinuxFocusSafetyTests(unittest.TestCase):
     def setUp(self):

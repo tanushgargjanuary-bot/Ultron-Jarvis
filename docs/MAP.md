@@ -229,7 +229,7 @@ edit the module docstring instead and run it again.
 | `config_manager.py` | 1,060 | Settings and keys: the one module that reads and writes `config/api_keys.json`. | test_atomic_file, test_bugfix_pass, test_config_safety, test_curriculum, test_edge_cases, test_file_controller_hardening, test_gemini_resilience, test_hud_fixes, test_local_fallback, test_mark_integration, test_native_watch, test_persona_switch_settings, test_philosophy, test_providers_panel_reports, test_providers_panel_threads, test_runtime_files_ignored, test_shipping, test_suite_assistant, test_triggers, test_ui_settings_writes, test_verify_script |
 | `memory_manager.py` | 802 | The long-term memory: what the user has asked Ultron to remember. | test_atomic_file, test_edge_cases, test_memory_changes, test_memory_safety, test_proof_gate, test_runtime_files_ignored, test_session_memory_search, test_suite_assistant, test_suite_safety, test_unified_undo, test_verify_script |
 
-## `scripts/` — 32 modules, 11,036 lines
+## `scripts/` — 32 modules, 11,117 lines
 
 | Module | Lines | What it is | Test |
 |---|---|---|---|
@@ -253,7 +253,7 @@ edit the module docstring instead and run it again.
 | `map.py` | 193 | scripts/map.py — write the module map from the code, not from memory. | test_ast_guardian_bypasses, test_map_claims, test_mental, test_pr_readiness, test_suite_providers |
 | `migrate_legacy.py` | 290 | scripts/migrate_legacy.py — carry a previous install's data into Ultron. | test_migrate_legacy |
 | `pr_readiness.py` | 256 | Audit one PR's promotion readiness; never merge or guess. | test_pr_readiness |
-| `proof_gate.py` | 2,930 | PROOF GATE — does the claim hold, end to end, on this machine? | test_ast_guardian_bypasses, test_background_loops, test_glossary, test_proof_gate, test_self_change, test_suite_safety, test_tool_usage_loop, test_ui_bridge, test_workflow_hygiene |
+| `proof_gate.py` | 3,011 | PROOF GATE — does the claim hold, end to end, on this machine? | test_ast_guardian_bypasses, test_background_loops, test_glossary, test_proof_gate, test_self_change, test_suite_safety, test_tool_usage_loop, test_ui_bridge, test_workflow_hygiene |
 | `run_test_shard.py` | 79 | Run one deterministic, module-isolated shard of the unittest suite. | test_test_sharding |
 | `stress_custom.py` | 200 | Reproducible local repair stress checks; no real model/provider calls. | — |
 | `upstream_sync.py` | 982 | Compare upstream Mark with Ultron and say, in plain words, what moved and what needs a decision. | test_glossary, test_upstream_sync |
@@ -266,7 +266,7 @@ edit the module docstring instead and run it again.
 | `verify_display.py` | 162 | Does the window actually draw? Render it and look at the pixels. | test_suite_algorithms |
 | `verify_windows.py` | 386 | What only real Windows can answer, asked on real Windows. | test_suite_algorithms, test_ui_bridge |
 
-## `tests/` — 152 modules, 40,551 lines
+## `tests/` — 152 modules, 40,596 lines
 
 | Module | Lines | What it is | Test |
 |---|---|---|---|
@@ -367,7 +367,7 @@ edit the module docstring instead and run it again.
 | `test_process_watch.py` | 388 | tests/test_process_watch.py — the supervisor must watch, not touch. | test_background_loops, test_process_watch |
 | `test_prompt_editor.py` | 242 | The system prompt as a thing the owner can read, and instruct the assistant to edit. | test_prompt_editor |
 | `test_prompt_gate.py` | 379 | The system prompt's gate, and the file names it builds. | test_prompt_editor, test_prompt_gate, test_self_modify_gate |
-| `test_proof_gate.py` | 506 | The proof gate's verdicts must not be able to round up. | — |
+| `test_proof_gate.py` | 551 | The proof gate's verdicts must not be able to round up. | — |
 | `test_provider_schema.py` | 239 | tests/test_provider_schema.py — the exact list the provider is handed. | test_provider_schema |
 | `test_providers_panel_reports.py` | 321 | tests/test_providers_panel_reports.py — what a worker thread of the provider panel reports must reach the panel, and must not touch Qt. | test_providers_panel_reports |
 | `test_providers_panel_threads.py` | 293 | tests/test_providers_panel_threads.py — a settings panel that is gone must not be called by a thread that outlives it. | test_providers_panel_reports, test_providers_panel_threads |

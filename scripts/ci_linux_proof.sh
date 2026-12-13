@@ -20,9 +20,14 @@ timeout -k 10 240s xvfb-run -a dbus-run-session -- bash -Eeuo pipefail -c '
     sleep 1
   done
   pactl info >/dev/null
+  pactl unload-module module-suspend-on-idle >/dev/null 2>&1 || true
   pactl load-module module-null-sink sink_name=ultron_ci sink_properties=device.description=ULTRON_CI >/dev/null
   pactl set-default-sink ultron_ci
   pactl set-default-source ultron_ci.monitor
+  pactl suspend-sink ultron_ci 0 >/dev/null 2>&1 || true
+  pactl suspend-source ultron_ci.monitor 0 >/dev/null 2>&1 || true
+  pactl set-sink-mute ultron_ci 0 >/dev/null 2>&1 || true
+  pactl set-source-mute ultron_ci.monitor 0 >/dev/null 2>&1 || true
   export PULSE_SINK=ultron_ci PULSE_SOURCE=ultron_ci.monitor
 
   openbox --sm-disable >/tmp/ultron-openbox.log 2>&1 &
