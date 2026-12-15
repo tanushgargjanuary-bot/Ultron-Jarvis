@@ -1,3 +1,9 @@
+> **What this is:** A local-first, voice-capable desktop assistant for Windows with screen perception and safety-gated tool execution.
+> **Who it's for:** Power users and developers experimenting with an autonomous desktop assistant and multi-provider voice pipeline.
+> **Status:** Active preview — 2026-12-15
+
+---
+
 # Ultron: Autonomous AGI-like Desktop Intelligence & Voice Operating Layer
 
 <div align="center">
