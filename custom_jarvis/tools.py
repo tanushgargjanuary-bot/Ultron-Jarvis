@@ -410,7 +410,7 @@ def _prepare_powershell_command(command: str) -> str:
     if (cmd.startswith('"') or cmd.startswith("'")) and not cmd.startswith("&"):
         cmd = f"& {cmd}"
 
-    # 2. Auto-quote unquoted drive-letter paths containing spaces (e.g. C:\Users\Tanush Garg\file.txt)
+    # 2. Auto-quote unquoted drive-letter paths containing spaces (e.g. C:\Users\Example User\file.txt)
     pattern = r'(?<!["\'])\b([A-Za-z]:\\[^"\'\n\r\t<>|;]+?\s+[^"\'\n\r\t<>|;]*[^\s"\'\n\r\t<>|;])(?!["\'])'
     cmd = re.sub(pattern, lambda m: f'"{m.group(1)}"', cmd)
     return cmd
