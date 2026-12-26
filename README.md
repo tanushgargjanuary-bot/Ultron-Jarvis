@@ -1,6 +1,6 @@
 > **What this is:** A local-first, voice-capable desktop assistant for Windows with screen perception and safety-gated tool execution.
 > **Who it's for:** Power users and developers experimenting with an autonomous desktop assistant and multi-provider voice pipeline.
-> **Status:** Active preview — 2026-12-15
+> **Status:** Active preview — 2026-12-26
 
 ---
 
@@ -72,6 +72,7 @@ Ultron is not a toy wrapper around an API. It is an agentic personal intelligenc
 - 🌐 **Deep Web & Search Integration:** Safe, bounded public web scraping and synthesis adhering strictly to `robots.txt` boundaries and public access rules.
 - 🛡️ **Guarded 5-Stage Self-Change:** Ultron can propose, rehearse, verify, and confirm modifications to its own non-referee codebase with strict rollback capabilities.
 - 🧠 **Dual-Tier Memory System:** Persistent session memory and structured long-term user facts isolated locally on your disk.
+- 🧩 **Measured Local Models:** Local model servers and GGUF files are discovered and each model's real context size is read from the model itself. Conversations are budgeted against that measured window; when context runs low, Ultron compacts older turns, splits the task, or pauses with a stated reason — it never silently overflows or drops protected instructions.
 - 🎨 **Futuristic Holographic HUD:** Live animated Qt HUD with customizable presets including **Holographic**, Classic Cyan, Violet Nebula, and Amber Arc.
 
 ---
@@ -83,7 +84,7 @@ Ultron is developed for a local desktop and is most fully exercised on Windows. 
 ### 1. Clone the Repository
 ```bash
 git clone https://github.com/tanushgargjanuary-bot/Ultron-Jarvis.git
-cd ULTRON---AGI-like-JARVIS
+cd Ultron-Jarvis
 ```
 
 ### 2. Launch Ultron
@@ -100,10 +101,10 @@ bash ./run.sh --skip-browsers
 The Linux launcher creates a private Python environment and runs the shared setup checks. It requires a graphical session; PortAudio is optional until microphone/speaker use. See [Linux installation notes](docs/INSTALL.md#linux--omarchy-preview). Optional semantic desktop access on Arch/Omarchy: `sudo pacman -S python-atspi at-spi2-core`, then `python scripts/verify_atspi.py`. Linux desktop, audio and accessibility behavior still need owner-machine proof.
 
 ### 3. Configure Your Provider Keys
-Configure your preferred AI provider in `config/api_keys.json` (or via the interactive HUD settings):
+Configure your preferred AI provider in `config/api_keys.json` (or via the interactive HUD settings). That file is created locally and gitignored — it holds secrets, so never commit it:
 - **Gemini Live / Google GenAI** (Primary multimodal streaming)
 - **OpenAI / Claude / OpenRouter** (Multi-provider failover)
-- **Local Ollama / Llama.cpp** (Air-gapped offline fallback)
+- **Local Ollama / Llama.cpp / GGUF files** (air-gapped offline fallback; discovered automatically and measured — see the local-model note below)
 
 ---
 
@@ -159,6 +160,10 @@ python -m pytest tests/test_provider_schema.py -q
 
 # Core capability test suite
 python -m unittest tests.test_capability_guide tests.test_computer_capability tests.test_health_center tests.test_readme tests.test_themes tests.test_web_read -q
+
+# Mathematical bug hunt and invariant suite (offline, simulated models)
+python tools/math_bug_hunter.py --scale quick
+python -m unittest discover -s python/ultron_workers/tests -p 'test_math_invariants.py' -v
 
 # Full test regression suite
 python scripts/verify.py

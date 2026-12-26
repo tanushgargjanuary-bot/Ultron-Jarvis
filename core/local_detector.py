@@ -21,6 +21,7 @@ from core import failures
 import json
 import os
 import re
+import struct
 import threading
 import time
 import urllib.error
@@ -71,6 +72,8 @@ class LocalModelInfo:
     has_vision: bool = False
     has_code: bool = False
     tier: str = "smart"  # "fast", "smart", "heavy", "vision"
+    context_tokens: int = 0  # 0 = unknown; read from GGUF metadata or server hints, never guessed
+    header_ok: bool = True  # False when a .gguf header failed to parse (corrupt/truncated file)
     location: str = ""
 
     def to_dict(self) -> dict[str, Any]:
@@ -205,6 +208,22 @@ def _ollama_server_models(data: object, base: str, full_base: str) -> list[Local
     return detected
 
 
+
+def _context_hint(item: dict) -> int:
+    """Context length a server chose to expose (vLLM/LM Studio), else 0 = unknown."""
+    for key in ("max_context_length", "context_length", "max_model_len", "context_tokens"):
+        value = item.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        try:
+            ivalue = int(value)
+        except (OverflowError, ValueError):
+            continue  # inf/nan hints are garbage, never a crash
+        if ivalue > 0:
+            return ivalue
+    return 0
+
+
 def _openai_server_models(pid: str, data: object, base: str,
                           full_base: str) -> list[LocalModelInfo]:
     """Parse a standard OpenAI-compatible /v1/models response."""
@@ -228,6 +247,7 @@ def _openai_server_models(pid: str, data: object, base: str,
             has_vision=vision,
             has_code=code,
             tier=tier,
+            context_tokens=_context_hint(item),
             location=f"{pid.upper()} server ({base})",
         ))
     return detected
@@ -318,6 +338,86 @@ def _scan_ollama_manifests(seen: set[str]) -> list[LocalModelInfo]:
     return detected
 
 
+
+_GGUF_MAX_HEADER = 4 * 1024 * 1024
+_GGUF_FIXED = {0: 1, 1: 1, 2: 2, 3: 2, 4: 4, 5: 4, 6: 4, 7: 1, 10: 8, 11: 8, 12: 8}
+_GGUF_INTFMT = {0: "<B", 1: "<b", 2: "<H", 3: "<h", 4: "<I", 5: "<i", 10: "<Q", 11: "<q"}
+
+
+def _gguf_string(buf: bytes, off: int) -> tuple[str, int]:
+    if off + 8 > len(buf):
+        raise ValueError("truncated string length")
+    (length,) = struct.unpack_from("<Q", buf, off)
+    off += 8
+    if length > len(buf) - off or length > 1_000_000:
+        raise ValueError("string length out of bounds")
+    return buf[off:off + length].decode("utf-8", "replace"), off + length
+
+
+def _gguf_value(buf: bytes, off: int, vtype: int, depth: int = 0) -> tuple[object, int]:
+    if depth > 32:
+        raise ValueError("metadata nesting too deep")
+    if vtype == 8:  # string
+        return _gguf_string(buf, off)
+    if vtype == 9:  # array
+        if off + 12 > len(buf):
+            raise ValueError("truncated array header")
+        etype, = struct.unpack_from("<I", buf, off)
+        count, = struct.unpack_from("<Q", buf, off + 4)
+        off += 12
+        if count > 100_000:
+            raise ValueError("array too large")
+        values = []
+        for _ in range(count):
+            value, off = _gguf_value(buf, off, etype, depth + 1)
+            values.append(value)
+        return values, off
+    size = _GGUF_FIXED.get(vtype)
+    if size is None or off + size > len(buf):
+        raise ValueError("truncated value")
+    if vtype in _GGUF_INTFMT:
+        return struct.unpack_from(_GGUF_INTFMT[vtype], buf, off)[0], off + size
+    if vtype == 6:
+        return struct.unpack_from("<f", buf, off)[0], off + size
+    if vtype == 12:
+        return struct.unpack_from("<d", buf, off)[0], off + size
+    return buf[off], off + size
+
+
+def _gguf_context_tokens(path: Path) -> tuple[int, bool]:
+    """Read `*.context_length` from a GGUF header. Returns (tokens, ok); (0, False) on any failure.
+
+    Bounded (first 4 MiB, at most 512 metadata pairs) and fail-soft: a corrupt or
+    truncated file is reported, never raised, because this runs inside a disk scan.
+    """
+    try:
+        with open(path, "rb") as handle:
+            buf = handle.read(_GGUF_MAX_HEADER)
+    except OSError:
+        return 0, False
+    if len(buf) < 24 or buf[:4] != b"GGUF":
+        return 0, False
+    try:
+        _version, _tensors, kv_count = struct.unpack_from("<IQQ", buf, 4)
+    except struct.error:
+        return 0, False
+    off = 24
+    context = 0
+    for _ in range(min(int(kv_count), 512)):
+        try:
+            key, off = _gguf_string(buf, off)
+            if off + 4 > len(buf):
+                raise ValueError("truncated type")
+            vtype, = struct.unpack_from("<I", buf, off)
+            off += 4
+            value, off = _gguf_value(buf, off, vtype)
+        except (ValueError, struct.error):
+            return context, False
+        if key.endswith("context_length") and isinstance(value, int) and value > 0:
+            context = int(value)
+    return context, True
+
+
 def _scan_gguf_folder(folder: Path, pid: str, base_url: str, seen: set[str]) -> list[LocalModelInfo]:
     """List the `.gguf` model files under a folder for the given provider. Skips symlinks, files
     outside the folder and names already seen, and stops at `_MAX_MODELS_PER_SCAN`.
@@ -337,6 +437,7 @@ def _scan_gguf_folder(folder: Path, pid: str, base_url: str, seen: set[str]) -> 
             if not name or name in seen:
                 continue
             size = max(0, f.stat().st_size)
+            ctx_tokens, header_ok = _gguf_context_tokens(f)
             p_size, is_vis, is_code, tier = _estimate_params_and_tier(name, size)
             seen.add(name)
             detected.append(
@@ -350,6 +451,8 @@ def _scan_gguf_folder(folder: Path, pid: str, base_url: str, seen: set[str]) -> 
                     has_vision=is_vis,
                     has_code=is_code,
                     tier=tier,
+                    context_tokens=ctx_tokens,
+                    header_ok=header_ok,
                     location=str(f.parent),
                 )
             )
