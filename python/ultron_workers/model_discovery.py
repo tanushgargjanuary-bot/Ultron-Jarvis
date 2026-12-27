@@ -36,6 +36,8 @@ import re
 import struct
 import urllib.error
 import urllib.request
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
@@ -48,7 +50,7 @@ from urllib.parse import urlsplit
 MODEL_EXTENSIONS = frozenset({".gguf", ".safetensors", ".onnx", ".pth", ".pt", ".ckpt"})
 _SKIP_DIRS = frozenset({".git", "node_modules", "__pycache__", ".venv", "venv"})
 _MAX_HEADER_BYTES = 4 * 1024 * 1024
-_MAX_KV_PAIRS = 512
+_MAX_KV_PAIRS = 65_536
 _MAX_PROBE_BYTES = 512 * 1024
 _ALLOWED_LOOPBACK_PORTS = frozenset({11434, 1234, 1337, 8080, 8000, 8088})
 
@@ -206,7 +208,8 @@ def parse_gguf_bytes(buf: bytes) -> GgufInfo | None:
         _version, _tensors, kv_count = struct.unpack_from("<IQQ", buf, 4)
     except struct.error:
         return None
-    kv_count = min(int(kv_count), _MAX_KV_PAIRS)
+    kv_total = int(kv_count)
+    kv_count = min(kv_total, _MAX_KV_PAIRS)
     info_name, info_arch, ctx = "", "", 0
     off = 24
     ok = True
@@ -227,6 +230,9 @@ def parse_gguf_bytes(buf: bytes) -> GgufInfo | None:
             info_arch = value[:80]
         elif key.endswith("context_length") and isinstance(value, int) and value > 0:
             ctx = int(value)
+    else:
+        if kv_total > kv_count:
+            ok = False  # stopped at the pair cap with claimed pairs unread
     return GgufInfo(name=info_name, architecture=info_arch, context_tokens=ctx, metadata_ok=ok)
 
 
@@ -290,18 +296,30 @@ def default_disk_roots(home: Path | None = None) -> list[tuple[Path, str]]:
 def _parse_ollama_manifest(path: Path, base: Path) -> tuple[str, int]:
     rel = path.relative_to(base)
     parts = rel.parts
-    if len(parts) >= 3 and parts[0] == "registry.ollama.ai" and parts[1] == "library":
+    if len(parts) >= 4 and parts[0] == "registry.ollama.ai" and parts[1] == "library":
         name = f"{parts[2]}:{parts[3]}"
+    elif len(parts) == 2:
+        name = f"{parts[0]}:{parts[1]}"
     elif len(parts) >= 3:
         name = f"{'/'.join(parts[1:-1])}:{parts[-1]}"
     else:
-        name = ":".join(parts)
+        name = parts[0] if parts else ""
     data = json.loads(path.read_text(encoding="utf-8"))
-    total = sum(
-        int(layer.get("size", 0))
-        for layer in data.get("layers", [])
-        if "model" in str(layer.get("mediaType", "")).lower()
-    )
+    if not isinstance(data, dict):
+        raise ValueError("ollama manifest must be a JSON object")
+    layers = data.get("layers", [])
+    if not isinstance(layers, list):
+        raise ValueError("ollama manifest layers must be a list")
+    total = 0
+    for layer in layers:
+        if not isinstance(layer, dict):
+            continue
+        if "model" not in str(layer.get("mediaType", "")).lower():
+            continue
+        try:
+            total += max(0, int(layer.get("size", 0) or 0))
+        except (TypeError, ValueError):
+            continue
     return name, total
 
 
@@ -352,19 +370,19 @@ def scan_disk_models(
                     continue
                 try:
                     name, size = _parse_ollama_manifest(path, manifests)
-                except (OSError, ValueError, json.JSONDecodeError):
+                except (OSError, ValueError, TypeError):
                     continue
                 params, vision, code, tier = classify(name, size)
                 add(LocalModel(name=name, provider_id="ollama", source="manifest",
                                size_bytes=size, param_size_b=params, has_vision=vision,
                                has_code=code, tier=tier, location=str(path.parent)))
         # Weight files, breadth-first with a depth cap.
-        stack: list[tuple[Path, int]] = [(root, 0)]
+        stack: deque[tuple[Path, int]] = deque([(root, 0)])
         while stack:
             if result.scanned_files >= max_files or len(result.models) >= max_models:
                 result.truncated = True
                 return
-            folder, depth = stack.pop(0)
+            folder, depth = stack.popleft()
             try:
                 entries = sorted(folder.iterdir(), key=lambda p: p.name)
             except OSError:
@@ -381,6 +399,8 @@ def scan_disk_models(
                     if depth < max_depth and entry.name not in _SKIP_DIRS:
                         stack.append((entry, depth + 1))
                     continue
+                if not entry.is_file():
+                    continue  # FIFOs/sockets/devices must never block the scan
                 if entry.suffix.lower() not in MODEL_EXTENSIONS:
                     continue
                 key_path = str(entry)
@@ -522,17 +542,33 @@ def probe_local_servers(
     fetcher: Fetcher | None = None,
     servers: tuple[tuple[str, str, str], ...] = DEFAULT_SERVERS,
 ) -> list[LocalModel]:
-    """Ask each known loopback server what it serves. ``fetcher`` is injectable for tests."""
+    """Ask each known loopback server what it serves. ``fetcher`` is injectable for tests.
+
+    With the default fetcher the loopback probes run concurrently (each
+    is independent and timeout-bounded): six dead-but-accepting endpoints
+    cost ~one timeout, not six. An injected fetcher keeps the original
+    sequential call order, so test doubles see identical behaviour.
+    Result order always follows ``servers`` order either way."""
     fetch = fetcher or _default_fetcher
-    found: list[LocalModel] = []
-    for provider_id, base, listing in servers:
-        url = f"{base}{listing}"
-        if not _loopback_ok(url):
-            continue
+    targets = [(provider_id, base, f"{base}{listing}")
+               for provider_id, base, listing in servers
+               if _loopback_ok(f"{base}{listing}")]
+    if not targets:
+        return []
+
+    def guarded(url: str):
         try:
-            data = fetch(url)
+            return fetch(url)
         except Exception:  # a probe must never raise into the caller
-            data = None
+            return None
+
+    if fetcher is None:
+        with ThreadPoolExecutor(max_workers=min(6, len(targets))) as pool:
+            datas = list(pool.map(guarded, [url for _p, _b, url in targets]))
+    else:
+        datas = [guarded(url) for _p, _b, url in targets]
+    found: list[LocalModel] = []
+    for (provider_id, base, _url), data in zip(targets, datas, strict=False):
         if not data:
             continue
         if provider_id == "ollama":

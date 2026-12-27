@@ -158,6 +158,7 @@ class RingReader:
             self._mapping = mmap.mmap(self._file.fileno(), 0, access=mmap.ACCESS_WRITE)
             self._view = memoryview(self._mapping)
             self._validate_header(expected_epoch)
+            self._capacity = struct.unpack_from("<Q", self._view, CAPACITY_OFFSET)[0]
             self._view[CONSUMER_PID_OFFSET : CONSUMER_PID_OFFSET + 4] = struct.pack(
                 "<I", os.getpid()
             )
@@ -190,7 +191,7 @@ class RingReader:
 
     @property
     def capacity(self) -> int:
-        return struct.unpack_from("<Q", self._view, CAPACITY_OFFSET)[0]
+        return self._capacity
 
     @property
     def epoch(self) -> int:
@@ -205,8 +206,8 @@ class RingReader:
         return struct.unpack_from("<I", self._view, CONSUMER_PID_OFFSET)[0]
 
     def _copy_from_ring(self, logical_offset: int, length: int) -> bytes:
-        start = logical_offset & (self.capacity - 1)
-        first_length = min(length, self.capacity - start)
+        start = logical_offset & (self._capacity - 1)
+        first_length = min(length, self._capacity - start)
         data_start = CONTROL_SEGMENT_SIZE + start
         first = self._view[data_start : data_start + first_length]
         if first_length == length:
@@ -217,8 +218,8 @@ class RingReader:
         )
 
     def _view_from_ring(self, logical_offset: int, length: int) -> Buffer:
-        start = logical_offset & (self.capacity - 1)
-        first_length = min(length, self.capacity - start)
+        start = logical_offset & (self._capacity - 1)
+        first_length = min(length, self._capacity - start)
         data_start = CONTROL_SEGMENT_SIZE + start
         if first_length == length:
             return self._view[data_start : data_start + length]
@@ -230,13 +231,13 @@ class RingReader:
         available = (head - tail) & 0xFFFFFFFFFFFFFFFF
         if available == 0:
             return None
-        if available > self.capacity or available < FRAME_PREFIX_SIZE:
+        if available > self._capacity or available < FRAME_PREFIX_SIZE:
             raise TornFrame("head/tail distance is outside valid ring bounds")
 
         prefix = self._copy_from_ring(tail, FRAME_PREFIX_SIZE)
         payload_length = struct.unpack_from("<I", prefix, 0)[0]
         frame_size = FRAME_PREFIX_SIZE + payload_length
-        if frame_size > MAX_FRAME_SIZE or frame_size > self.capacity:
+        if frame_size > MAX_FRAME_SIZE or frame_size > self._capacity:
             raise TornFrame("frame length exceeds the ring limit")
         if frame_size > available:
             raise TornFrame("published data ends before the complete frame")

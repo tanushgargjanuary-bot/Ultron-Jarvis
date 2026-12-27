@@ -35,7 +35,8 @@ output reserve and the 80% compaction threshold exist.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections import Counter
+from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable
 
 PROTECTED_KINDS = frozenset({"system", "goal", "instruction"})
@@ -82,6 +83,12 @@ class Message:
     content: str
     kind: str = "episodic"  # system | goal | instruction | episodic | tool_result | summary | ...
     protected: bool = False
+    _tokens: int = field(init=False, default=0, repr=False, compare=False)
+
+    def __post_init__(self) -> None:
+        # estimate_tokens is O(1) (len-based) but was called per message per
+        # prepare(); cache it once at construction.
+        object.__setattr__(self, "_tokens", estimate_tokens(self.content))
 
     @property
     def is_protected(self) -> bool:
@@ -89,7 +96,7 @@ class Message:
 
     @property
     def tokens(self) -> int:
-        return estimate_tokens(self.content)
+        return self._tokens
 
     def to_dict(self) -> dict[str, Any]:
         return {"role": self.role, "content": self.content, "kind": self.kind,
@@ -133,6 +140,39 @@ class PreparedContext:
         }
 
 
+def _protected_key(message: Message) -> tuple[str, str, str]:
+    return (message.role, message.kind, message.content)
+
+
+def check_protected_preserved(
+    before: Iterable[Message], prepared: PreparedContext
+) -> list[str]:
+    """Verify the protected-set invariant over one ``prepare()`` outcome.
+
+    Protected messages (system/goal/instruction kinds, or caller-pinned)
+    must survive preparation *exactly*: the same multiset of
+    ``(role, kind, content)`` on both sides. Returns one human-readable
+    violation per lost or fabricated protected message (empty = invariant
+    holds). duplicates count — silently deduplicating two identical safety
+    rules is still a change the caller should hear about. This checker is
+    the testable receipt for the guarantee ``prepare()`` makes in prose:
+    a future refactor that drops protected text fails here by name, on
+    every path (normal, protected-overflow, unknown-context).
+    """
+    expected = Counter(_protected_key(m) for m in before if m.is_protected)
+    actual = Counter(_protected_key(m) for m in prepared.messages if m.is_protected)
+    violations: list[str] = []
+    for (role, kind, content), count in sorted((expected - actual).items()):
+        violations.append(
+            f"protected message lost x{count}: role={role} kind={kind} "
+            f"content_preview={content[:40]!r}")
+    for (role, kind, content), count in sorted((actual - expected).items()):
+        violations.append(
+            f"protected message fabricated x{count}: role={role} kind={kind} "
+            f"content_preview={content[:40]!r}")
+    return violations
+
+
 class ContextManager:
     """Budgets one conversation against one model's context window."""
 
@@ -151,6 +191,7 @@ class ContextManager:
         self.output_reserve_ratio = float(output_reserve_ratio)
         self._summariser = summariser
         self._messages: list[Message] = []
+        self._total_tokens = 0
 
     @property
     def usable_tokens(self) -> int:
@@ -161,17 +202,20 @@ class ContextManager:
     def add(self, role: str, content: str, *, kind: str = "episodic", protected: bool = False) -> Message:
         message = Message(role=role, content=str(content), kind=kind, protected=protected)
         self._messages.append(message)
+        self._total_tokens += message.tokens
         return message
 
     def extend(self, messages: Iterable[Message]) -> None:
-        self._messages.extend(messages)
+        for message in messages:
+            self._messages.append(message)
+            self._total_tokens += message.tokens
 
     @property
     def messages(self) -> list[Message]:
         return list(self._messages)
 
     def total_tokens(self) -> int:
-        return sum(m.tokens for m in self._messages)
+        return self._total_tokens
 
     def needs_compaction(self, threshold: float = 0.8) -> bool:
         """True when the raw conversation already uses >= threshold of the usable budget."""
@@ -294,13 +338,12 @@ class ContextManager:
         if summary_message is not None:
             final.append(summary_message)
         final.extend(kept)
-        total = sum(m.tokens for m in final)
+        # Tracked, not re-summed: protected_tokens + kept `used` + summary.
+        total = protected_tokens + used + (summary_tokens if summary_message is not None else 0)
         # Final guard: the ladder above should already fit; if arithmetic ever disagrees,
         # drop oldest episodic kept turns (never protected) and say so.
-        while total > usable and not final[len(protected) + (1 if summary_message else 0):] == []:
-            tail_start = len(protected) + (1 if summary_message else 0)
-            if len(final) <= tail_start:
-                break
+        tail_start = len(protected) + (1 if summary_message is not None else 0)
+        while total > usable and len(final) > tail_start:
             removed = final.pop(tail_start)
             total -= removed.tokens
             dropped += 1
@@ -354,7 +397,11 @@ def build_carryover(
     a large cloud model gets a generous one. Unknown context falls back to a
     conservative 8,000 chars (~2k tokens) rather than the fixed 24k.
     """
-    clean = [str(line).strip() for line in turns if str(line).strip()]
+    clean: list[str] = []
+    for line in turns:
+        stripped = str(line).strip()
+        if stripped:
+            clean.append(stripped)
     if not clean:
         return ""
     if context_tokens > 0:

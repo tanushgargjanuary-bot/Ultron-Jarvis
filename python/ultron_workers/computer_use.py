@@ -11,8 +11,10 @@ safety posture of `docs/COMPUTER_USE.md`:
   sensitive categories (delete/send/pay/auth/system) unless an approver
   explicitly approves that one action. No approver means block: fail closed.
 - **The human always wins.** An interrupt event is checked before every
-  capture and every execution; the PyAutoGUI executor also keeps
-  `FAILSAFE` on, so shoving the mouse into a screen corner aborts it.
+  capture and every execution, and the PyAutoGUI executor polls it between
+  chunks of a long `type` and slices of a long `wait`, so takeover takes
+  effect mid-action instead of after it. `FAILSAFE` also stays on, so
+  shoving the mouse into a screen corner aborts it.
 - **Nothing visual is retained.** Screenshots live only in memory for one
   propose call. Audit records carry a SHA-256 of the frame and of any
   typed text — never the image, never the raw text.
@@ -39,6 +41,10 @@ from typing import Any, Callable, Mapping, Optional, Protocol
 
 class ComputerUseError(ValueError):
     """The model proposed something this module refuses to act on."""
+
+
+class ExecutionInterrupted(RuntimeError):
+    """The executor stopped mid-action because the human took over."""
 
 
 ACTION_KINDS = {"click", "move", "type", "key", "scroll", "wait", "done"}
@@ -192,7 +198,7 @@ class PolicyGate:
             return GateDecision("allow", f"non_mutating_{action.kind}")
         if self.mode == "read_only":
             return GateDecision("block", "read_only_mode")
-        lowered_keys = {key.casefold() for key in action.keys if isinstance(key, str)}
+        lowered_keys = {key.strip().casefold() for key in action.keys if isinstance(key, str)}
         sensitive = (
             not isinstance(action.category, str)
             or action.category in SENSITIVE_CATEGORIES
@@ -210,11 +216,14 @@ def _hash_text(text: Optional[str]) -> Optional[str]:
 
 
 def _audit_record(step: int, frame: Optional[ScreenFrame], action: Optional[Action],
-                  decision: GateDecision, outcome: str) -> dict[str, Any]:
+                  decision: GateDecision, outcome: str,
+                  frame_sha256: Optional[str] = None) -> dict[str, Any]:
     record: dict[str, Any] = {"step": step, "outcome": outcome,
                               "decision": decision.verdict, "reason": decision.reason}
     if frame is not None:
-        record["frame_sha256"] = hashlib.sha256(frame.image_bytes).hexdigest()
+        record["frame_sha256"] = (
+            frame_sha256 if frame_sha256 is not None
+            else hashlib.sha256(frame.image_bytes).hexdigest())
         record["frame_width"] = frame.width
         record["frame_height"] = frame.height
     if action is not None:
@@ -242,6 +251,12 @@ class ComputerUseSession:
         if isinstance(self.max_steps, bool) or not isinstance(self.max_steps, int) \
                 or not 1 <= self.max_steps <= 50:
             raise ComputerUseError("max_steps must be an integer in 1..50")
+        # Executors that can stop mid-action (the PyAutoGUI one does) get the
+        # session's interrupt predicate, so a human takeover lands between
+        # chunks of a long type/wait instead of after the whole action.
+        setter = getattr(self.executor, "set_should_stop", None)
+        if callable(setter):
+            setter(self._interrupted)
 
     def _interrupted(self) -> bool:
         return self.interrupt is not None and self.interrupt.is_set()
@@ -255,14 +270,22 @@ class ComputerUseSession:
         history: list[dict[str, Any]] = []
         audit: list[dict[str, Any]] = []
 
+        clock = {"step_started_at": time.monotonic()}
+
         def record(step: int, frame: Optional[ScreenFrame], action: Optional[Action],
-                   decision: GateDecision, outcome: str) -> None:
-            entry = _audit_record(step, frame, action, decision, outcome)
+                   decision: GateDecision, outcome: str,
+                   frame_sha256: Optional[str] = None) -> None:
+            entry = _audit_record(step, frame, action, decision, outcome,
+                                  frame_sha256=frame_sha256)
+            entry["step_ms"] = max(
+                0, int((time.monotonic() - clock["step_started_at"]) * 1000))
             audit.append(entry)
             if self.audit_sink is not None:
                 self.audit_sink(entry)
 
+        previous_digest: Optional[str] = None
         for step in range(1, self.max_steps + 1):
+            clock["step_started_at"] = time.monotonic()
             if self._interrupted():
                 record(step, None, None, GateDecision("block", "human_interrupted"), "interrupted")
                 return self._finish("interrupted", step - 1, history, audit)
@@ -273,15 +296,20 @@ class ComputerUseSession:
             except Exception:  # noqa: BLE001 - a dead screen ends the session, never guesses
                 record(step, None, None, GateDecision("block", "screen_unavailable"), "screen_failed")
                 return self._finish("screen_failed", step - 1, history, audit)
+            digest = hashlib.sha256(frame.image_bytes).hexdigest()
+            frame_changed = digest != previous_digest
+            previous_digest = digest
             try:
                 raw_action = self.model.propose(frame, goal, tuple(history))
             except Exception:  # noqa: BLE001 - provider faults and outages end the session
-                record(step, frame, None, GateDecision("block", "model_error"), "model_failed")
+                record(step, frame, None, GateDecision("block", "model_error"), "model_failed",
+                       frame_sha256=digest)
                 return self._finish("model_failed", step - 1, history, audit)
             try:
                 action = parse_action(raw_action)
             except ComputerUseError:
-                record(step, frame, None, GateDecision("block", "invalid_action"), "invalid_action")
+                record(step, frame, None, GateDecision("block", "invalid_action"), "invalid_action",
+                       frame_sha256=digest)
                 return self._finish("invalid_action", step - 1, history, audit)
 
             decision = self.gate.decide(action)
@@ -296,28 +324,35 @@ class ComputerUseSession:
                         approved, reason = False, "approval_failed"
                 if not approved:
                     decision = GateDecision("block", reason)
-                    record(step, frame, action, decision, "blocked")
+                    record(step, frame, action, decision, "blocked", frame_sha256=digest)
                     return self._finish("blocked", step - 1, history, audit)
                 decision = GateDecision("allow", "sensitive_action_approved")
             elif decision.verdict == "block":
-                record(step, frame, action, decision, "blocked")
+                record(step, frame, action, decision, "blocked", frame_sha256=digest)
                 return self._finish("blocked", step - 1, history, audit)
 
             if self._interrupted():
-                record(step, frame, action, GateDecision("block", "human_interrupted"), "interrupted")
+                record(step, frame, action, GateDecision("block", "human_interrupted"), "interrupted",
+                       frame_sha256=digest)
                 return self._finish("interrupted", step - 1, history, audit)
             try:
                 self.executor.execute(action, frame.width, frame.height)
+            except ExecutionInterrupted:
+                record(step, frame, action, GateDecision("block", "human_interrupted"),
+                       "interrupted", frame_sha256=digest)
+                return self._finish("interrupted", step - 1, history, audit)
             except Exception:  # noqa: BLE001 - execution faults stop the loop, no blind retries
-                record(step, frame, action, GateDecision("block", "execution_failed"), "execution_failed")
+                record(step, frame, action, GateDecision("block", "execution_failed"),
+                       "execution_failed", frame_sha256=digest)
                 return self._finish("execution_failed", step - 1, history, audit)
 
             history.append({
                 "kind": action.kind, "x": action.x, "y": action.y,
                 "text": action.text, "keys": list(action.keys),
                 "dx": action.dx, "dy": action.dy, "decision": decision.reason,
+                "frame_changed": frame_changed,
             })
-            record(step, frame, action, decision, "executed")
+            record(step, frame, action, decision, "executed", frame_sha256=digest)
             if action.kind == "done":
                 return self._finish("completed", step, history, audit)
         return self._finish("step_limit", self.max_steps, history, audit)
@@ -353,7 +388,27 @@ class PyAutoGuiExecutor:
 
     Coordinates arrive normalized (0..1000) and are converted per frame, so
     a resolution change mid-session cannot retarget a stale pixel click.
+
+    Long actions are chunked (`type` in 25-character writes, `wait` in
+    25 ms slices) and poll `should_stop` between chunks, so a human
+    takeover lands mid-action within one chunk instead of after a
+    2,000-character (multi-second) type or a 5-second wait finishes.
+    `ComputerUseSession` wires its interrupt predicate via
+    `set_should_stop` automatically; standalone callers may pass
+    `should_stop` to the constructor instead.
     """
+
+    _TYPE_CHUNK_CHARS = 25
+    _WAIT_SLICE_MS = 25
+
+    def __init__(self, should_stop: Optional[Callable[[], bool]] = None) -> None:
+        self._should_stop = should_stop
+
+    def set_should_stop(self, should_stop: Optional[Callable[[], bool]]) -> None:
+        self._should_stop = should_stop
+
+    def _stop_requested(self) -> bool:
+        return self._should_stop is not None and bool(self._should_stop())
 
     def execute(self, action: Action, width: int, height: int) -> None:
         module = _load_pyautogui()
@@ -364,7 +419,11 @@ class PyAutoGuiExecutor:
             x, y = to_pixels(action, width, height)
             module.moveTo(x, y)
         elif action.kind == "type":
-            module.write(action.text or "", interval=0.02)
+            text = action.text or ""
+            for start in range(0, len(text), self._TYPE_CHUNK_CHARS):
+                if self._stop_requested():
+                    raise ExecutionInterrupted("type action interrupted")
+                module.write(text[start:start + self._TYPE_CHUNK_CHARS], interval=0.02)
         elif action.kind == "key":
             if len(action.keys) == 1:
                 module.press(action.keys[0])
@@ -376,7 +435,13 @@ class PyAutoGuiExecutor:
             if action.dx:
                 module.hscroll(action.dx)
         elif action.kind == "wait":
-            time.sleep(action.duration_ms / 1000)
+            remaining_ms = action.duration_ms
+            while remaining_ms > 0:
+                if self._stop_requested():
+                    raise ExecutionInterrupted("wait interrupted")
+                slice_ms = min(remaining_ms, self._WAIT_SLICE_MS)
+                time.sleep(slice_ms / 1000)
+                remaining_ms -= slice_ms
         elif action.kind == "done":
             return
         else:  # pragma: no cover - parse_action already rejects other kinds
