@@ -51,6 +51,11 @@ def _render(models: list[LocalModelInfo]) -> str:
             capabilities.append("vision")
         if model.has_code:
             capabilities.append("code")
+        if getattr(model, "context_tokens", 0):
+            ctx = model.context_tokens
+            capabilities.append(f"context {ctx // 1024}k" if ctx >= 1024 else f"context {ctx}")
+        if not getattr(model, "header_ok", True):
+            capabilities.append("file may be corrupt")
         suffix = f" · {', '.join(capabilities)}" if capabilities else ""
         lines.append(f"- {name} [{provider}] — {state}, {size}, tier={model.tier}{suffix}")
     if len(models) > 40:

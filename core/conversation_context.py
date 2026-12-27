@@ -5,12 +5,37 @@ from __future__ import annotations
 MAX_CARRYOVER_CHARS = 24000
 
 
-def carryover_block(turns: list[str] | tuple[str, ...], limit: int = MAX_CARRYOVER_CHARS) -> str:
+def budget_for_context(context_tokens: int, output_reserve_ratio: float = 0.20) -> int:
+    """Character budget a model with `context_tokens` can safely receive.
+
+    Derived from the receiving model's real window (minus an output reserve,
+    at ~4 chars/token with a further 10% safety margin) instead of one fixed
+    size for every model: a 4k-context local model gets a small block, a large
+    cloud model a generous one. Unknown context (0) keeps the historical
+    fixed budget, so existing callers are unchanged.
+    """
+    if context_tokens <= 0:
+        return MAX_CARRYOVER_CHARS
+    return max(256, int(context_tokens * (1.0 - output_reserve_ratio) * 4 * 0.9))
+
+
+def carryover_block(
+    turns: list[str] | tuple[str, ...],
+    limit: int | None = None,
+    *,
+    context_tokens: int = 0,
+) -> str:
     """Format the newest complete transcript lines within a prompt-size budget.
 
     The original in-memory transcript is never modified or discarded. This is
     only the bounded context injected into a fresh provider session.
+
+    An explicit `limit` always wins (existing callers/tests). Otherwise the
+    budget is derived from `context_tokens` when the caller knows the
+    receiving model's window, falling back to MAX_CARRYOVER_CHARS.
     """
+    if limit is None:
+        limit = budget_for_context(context_tokens)
     clean = [str(line).strip() for line in turns if str(line).strip()]
     if not clean:
         return ""
