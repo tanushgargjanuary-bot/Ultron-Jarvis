@@ -80,7 +80,8 @@ class RingWriter:
             self._mapping[
                 CONTROL_SEGMENT_SIZE : CONTROL_SEGMENT_SIZE + len(remaining)
             ] = remaining
-        self._mapping.flush()
+        # No flush here: the flush after publishing HEAD syncs the whole
+        # mapping (data + head) before write_frame returns.
         struct.pack_into("<Q", self._mapping, HEAD_OFFSET, (head + frame_size) & U64_MASK)
         self._mapping.flush()
 

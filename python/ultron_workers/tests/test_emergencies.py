@@ -45,6 +45,18 @@ class CatalogueTests(unittest.TestCase):
 
 
 class DecisionLadderTests(unittest.TestCase):
+    def test_nan_measurements_are_not_nominal(self):
+        nan = float("nan")
+        self.assertEqual(evaluate(HealthSignals(context_ratio=nan)).kind,
+                         DecisionKind.SPLIT_TASK)
+        unknown = evaluate(HealthSignals(context_ratio=nan, context_known=False))
+        self.assertEqual(unknown.kind, DecisionKind.PAUSE_AND_ASK_USER)
+        self.assertIn("ctx_unknown_model_limit", unknown.emergency_ids)
+        self.assertEqual(evaluate(HealthSignals(free_disk_gb=nan)).kind,
+                         DecisionKind.PAUSE_AND_ASK_USER)
+        self.assertEqual(evaluate(HealthSignals(free_ram_gb=nan)).kind,
+                         DecisionKind.PAUSE_AND_ASK_USER)
+
     def test_healthy_continues(self):
         self.assertEqual(evaluate(HealthSignals()).kind, DecisionKind.CONTINUE)
 

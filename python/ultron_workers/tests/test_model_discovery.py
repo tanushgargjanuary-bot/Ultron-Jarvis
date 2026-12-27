@@ -4,10 +4,13 @@ loopback-only probing, selection honesty about unknown context, switch governanc
 from __future__ import annotations
 
 import json
+import os
 import struct
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from ultron_workers.model_discovery import (
     LocalModel,
@@ -76,6 +79,16 @@ class GgufParsingTests(unittest.TestCase):
         self.assertFalse(info.metadata_ok)
 
 
+    def test_context_beyond_512_pairs_is_found(self):
+        entries = [_gguf_kv(f"filler.{i}", 8, _gguf_string("x")) for i in range(600)]
+        entries.append(_gguf_kv("llama.context_length", 10, struct.pack("<Q", 4096)))
+        blob = b"GGUF" + struct.pack("<IQQ", 3, 0, len(entries)) + b"".join(entries)
+        info = parse_gguf_bytes(blob)
+        self.assertIsNotNone(info)
+        self.assertEqual(info.context_tokens, 4096)
+        self.assertTrue(info.metadata_ok)
+
+
 class DiskScanTests(unittest.TestCase):
     def test_scans_known_homes_and_gguf_context(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -140,6 +153,29 @@ class DiskScanTests(unittest.TestCase):
             self.assertEqual(found[0].source, "manifest")
 
 
+    def test_malformed_ollama_manifests_do_not_crash_scan(self):
+        with tempfile.TemporaryDirectory() as td:
+            home = Path(td)
+            library = home / ".ollama" / "models" / "manifests" / "registry.ollama.ai" / "library"
+            library.mkdir(parents=True)
+            (library / "modelonly").write_text(json.dumps({"layers": [
+                123,
+                {"mediaType": "application/vnd.ollama.image.model", "size": "oops"},
+                {"mediaType": "application/vnd.ollama.image.model", "size": 42},
+            ]}), encoding="utf-8")
+            result = scan_disk_models(home=home)
+            self.assertEqual([m.size_bytes for m in result.models], [42])
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "POSIX FIFOs unavailable")
+    def test_scan_skips_fifo_without_hanging(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "models"
+            root.mkdir()
+            os.mkfifo(root / "fake.gguf")
+            result = scan_disk_models(extra_roots=[root], home=Path(td) / "home")
+            self.assertEqual(result.models, [])
+
+
 class ServerParsingTests(unittest.TestCase):
     def test_ollama_tags_parse_context_unknown(self):
         models = parse_ollama_tags({"models": [{"name": "qwen2.5:7b", "size": 4683074048}]},
@@ -174,6 +210,27 @@ class ServerParsingTests(unittest.TestCase):
             raise RuntimeError("down")
 
         self.assertEqual(probe_local_servers(fetcher=boom), [])
+
+
+    def test_default_fetcher_probes_run_concurrently(self):
+        barrier = threading.Barrier(4)
+        arrived: list[str] = []
+
+        def fake_default_fetcher(url):
+            barrier.wait(timeout=10)
+            arrived.append(url)
+            return {"data": []}
+
+        servers = (
+            ("lmstudio", "http://127.0.0.1:1234", "/v1/models"),
+            ("jan", "http://127.0.0.1:1337", "/v1/models"),
+            ("llamacpp", "http://127.0.0.1:8080", "/v1/models"),
+            ("vllm", "http://127.0.0.1:8000", "/v1/models"),
+        )
+        with mock.patch("ultron_workers.model_discovery._default_fetcher", fake_default_fetcher):
+            found = probe_local_servers(servers=servers)
+        self.assertEqual(found, [])
+        self.assertEqual(len(arrived), 4)
 
 
 class SelectionTests(unittest.TestCase):

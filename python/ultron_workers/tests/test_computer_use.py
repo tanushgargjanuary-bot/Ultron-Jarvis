@@ -11,10 +11,14 @@ unittest and pytest (stdlib only):
 import hashlib
 import threading
 import unittest
+from unittest import mock
 
+from ultron_workers import computer_use
 from ultron_workers.computer_use import (
+    Action,
     ComputerUseError,
     ComputerUseSession,
+    ExecutionInterrupted,
     PolicyGate,
     PyAutoGuiExecutor,
     PyAutoGuiScreen,
@@ -151,6 +155,14 @@ class GateAndSessionTests(unittest.TestCase):
         self.assertEqual(executor.executed, [])
         self.assertEqual(seen[0][1], "delete")
 
+    def test_whitespace_padded_sensitive_keys_require_review(self):
+        gate = PolicyGate(mode="supervised")
+        for keys in [(" delete ",), ("DELETE ",), (" backspace",)]:
+            decision = gate.decide(Action(kind="key", keys=keys, category="general"))
+            self.assertEqual(decision.verdict, "review", keys)
+        allowed = gate.decide(Action(kind="key", keys=("a",), category="general"))
+        self.assertEqual(allowed.verdict, "allow")
+
     def test_sensitive_action_approved_executes(self):
         session, _, _, executor = make_session(
             [{"type": "type", "text": "hello", "category": "send"}, {"type": "done"}],
@@ -213,6 +225,126 @@ class GateAndSessionTests(unittest.TestCase):
         executor = PyAutoGuiExecutor()
         self.assertIsNotNone(screen)
         self.assertIsNotNone(executor)
+
+
+class ChangingScreen:
+    """Screen whose frame payload differs on every capture."""
+
+    def __init__(self):
+        self.captures = 0
+
+    def capture(self):
+        self.captures += 1
+        return ScreenFrame(f"frame-{self.captures}".encode(), 800, 600, 123)
+
+
+class FrameAndTimingSignalTests(unittest.TestCase):
+    def test_frame_changed_signal_static_screen(self):
+        session, _, _, _ = make_session(
+            [{"type": "wait", "duration_ms": 0},
+             {"type": "wait", "duration_ms": 0},
+             {"type": "done"}])
+        result = session.run("watch the screen")
+        self.assertEqual(result.outcome, "completed")
+        self.assertEqual([h["frame_changed"] for h in result.history],
+                         [True, False, False])
+
+    def test_frame_changed_signal_changing_screen(self):
+        session, _, _, _ = make_session(
+            [{"type": "wait", "duration_ms": 0}, {"type": "done"}],
+            screen=ChangingScreen())
+        result = session.run("watch the screen")
+        self.assertEqual(result.outcome, "completed")
+        self.assertEqual([h["frame_changed"] for h in result.history], [True, True])
+
+    def test_audit_records_step_timing(self):
+        sink = []
+        session, _, _, _ = make_session(
+            [{"type": "wait", "duration_ms": 0}, {"type": "done"}],
+            audit_sink=sink.append)
+        result = session.run("timed steps")
+        self.assertEqual(result.outcome, "completed")
+        for entry in list(result.audit) + sink:
+            self.assertIn("step_ms", entry)
+            self.assertIsInstance(entry["step_ms"], int)
+            self.assertGreaterEqual(entry["step_ms"], 0)
+
+
+class InterruptWiringTests(unittest.TestCase):
+    def test_executor_interrupt_mid_action_ends_session_as_interrupted(self):
+        class StopAwareExecutor:
+            def __init__(self):
+                self.wired = None
+
+            def set_should_stop(self, should_stop):
+                self.wired = should_stop
+
+            def execute(self, action, width, height):
+                raise ExecutionInterrupted("stop requested")
+
+        interrupt = threading.Event()
+        executor = StopAwareExecutor()
+        session = ComputerUseSession(
+            screen=FakeScreen(),
+            model=FakeModel([{"type": "click", "x": 1, "y": 1}]),
+            executor=executor, gate=PolicyGate(mode="supervised"),
+            interrupt=interrupt)
+        # Construction wired the session's interrupt predicate in.
+        self.assertIsNotNone(executor.wired)
+        self.assertFalse(executor.wired())
+        interrupt.set()
+        self.assertTrue(executor.wired())
+        interrupt.clear()
+
+        result = session.run("click it")
+        self.assertEqual(result.outcome, "interrupted")
+        self.assertEqual(result.steps, 0)
+        self.assertEqual(result.audit[-1]["reason"], "human_interrupted")
+        self.assertEqual(result.audit[-1]["outcome"], "interrupted")
+
+
+class PyAutoGuiExecutorInterruptTests(unittest.TestCase):
+    def _executor_with_fake_module(self, should_stop=None):
+        writes = []
+
+        class FakeModule:
+            @staticmethod
+            def write(text, interval=0.0):
+                writes.append(text)
+
+        executor = PyAutoGuiExecutor(should_stop=should_stop)
+        patcher = mock.patch.object(computer_use, "_load_pyautogui",
+                                    return_value=FakeModule)
+        return executor, writes, patcher
+
+    def test_type_chunks_and_stops_midway(self):
+        polls = iter([False, False, True])
+        executor, writes, patcher = self._executor_with_fake_module(
+            should_stop=lambda: next(polls, True))
+        action = parse_action({"type": "type", "text": "x" * 60})
+        with patcher:
+            with self.assertRaises(ExecutionInterrupted):
+                executor.execute(action, 800, 600)
+        # Two 25-char chunks landed before the stop poll fired.
+        self.assertEqual([len(w) for w in writes], [25, 25])
+
+    def test_type_without_stop_writes_everything_in_chunks(self):
+        executor, writes, patcher = self._executor_with_fake_module()
+        action = parse_action({"type": "type", "text": "y" * 60})
+        with patcher:
+            executor.execute(action, 800, 600)
+        self.assertEqual("".join(writes), "y" * 60)
+        self.assertEqual([len(w) for w in writes], [25, 25, 10])
+
+    def test_wait_slices_and_stops(self):
+        sleeps = []
+        executor, _writes, patcher = self._executor_with_fake_module(
+            should_stop=lambda: len(sleeps) >= 2)
+        action = parse_action({"type": "wait", "duration_ms": 100})
+        with patcher, mock.patch.object(computer_use.time, "sleep", sleeps.append):
+            with self.assertRaises(ExecutionInterrupted):
+                executor.execute(action, 800, 600)
+        self.assertEqual(sleeps, [0.025, 0.025])
 
 
 if __name__ == "__main__":
