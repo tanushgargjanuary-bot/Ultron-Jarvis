@@ -35,7 +35,7 @@ output reserve and the 80% compaction threshold exist.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any, Callable, Iterable
 
 PROTECTED_KINDS = frozenset({"system", "goal", "instruction"})

@@ -61,7 +61,6 @@ import struct
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 import types
 import zlib
@@ -2197,7 +2196,7 @@ def main(argv=None) -> int:
 
     print(f"MATH BUG HUNTER  seed={args.seed} scale={args.scale} t-way={TWAY}")
     mined_total = sum(len(v) for v in MINED.values())
-    print(f"constants mined from AST: " +
+    print("constants mined from AST: " +
           ", ".join(f"{k}={len(v)}" for k, v in sorted(MINED.items())) +
           f"  (total {mined_total}; domains use c-1/c/c+1 around each)")
     engine_desc = f"rust core ({_RUST_BIN})" if _RUST_BIN else "python fallback (no rust binary found)"

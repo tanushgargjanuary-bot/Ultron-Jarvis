@@ -40,7 +40,6 @@ from ultron_workers.computer_use import (
 )
 from ultron_workers.context_manager import (
     ContextManager,
-    Message,
     build_carryover,
     estimate_tokens,
     extractive_summary,
@@ -785,7 +784,8 @@ class SessionInvariantTests(unittest.TestCase):
             approver_result = None
             if mode == "supervised" and rng.random() < 0.7:
                 approver_result = rng.random() < 0.5
-                approver = lambda a, r, v=approver_result: v
+                def approver(a, r, v=approver_result):
+                    return v
             max_steps = rng.randrange(1, 9)
             result, executor, _ = self._run(script, mode=mode, approver=approver, max_steps=max_steps)
             self._assert_invariants(result, executor, mode, approver_result, max_steps)

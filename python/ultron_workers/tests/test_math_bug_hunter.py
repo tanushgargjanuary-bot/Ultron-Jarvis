@@ -8,7 +8,6 @@ the generic shrinker, and mutant-killing. These tests pin that machinery.
 from __future__ import annotations
 
 import importlib.util
-import itertools
 import math
 import random
 import sys
