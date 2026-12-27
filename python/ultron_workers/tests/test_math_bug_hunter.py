@@ -31,11 +31,12 @@ H = _load_hunter()
 class MiningTests(unittest.TestCase):
     def test_constants_mined_from_source(self):
         self.assertIn(1000, H.MD and H.mine_constants(H.CU))
+        self.assertIn(25, H.mine_constants(H.CU))
         self.assertIn(240, H.mine_constants(H.CM))
         self.assertIn(1200, H.mine_constants(H.CM))
         self.assertIn(0.8, H.mine_constants(H.EM))
         self.assertIn(2.2, H.mine_constants(H.MD))
-        self.assertEqual(sum(len(v) for v in H.MINED.values()), 74)
+        self.assertEqual(sum(len(v) for v in H.MINED.values()), 76)
 
 
 class BoundaryPoolTests(unittest.TestCase):

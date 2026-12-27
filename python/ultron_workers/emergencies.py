@@ -16,6 +16,7 @@ not live fault injection against real models.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from enum import Enum
 
@@ -245,6 +246,25 @@ class HealthSignals:
     free_ram_gb: float = 99.0
 
 
+def _finite_measurements(signals: HealthSignals) -> tuple[float, float, float]:
+    """(context_ratio, free_disk_gb, free_ram_gb) with NaN treated as worst-case.
+
+    A NaN measurement is a broken sensor, not a nominal one: it must never
+    read as "all clear" through false comparisons. Known-context NaN ratio
+    counts as full (split); unknown-context NaN keeps its own ladder rung
+    (pause and probe); NaN disk/RAM counts as empty."""
+    context_ratio = signals.context_ratio
+    if isinstance(context_ratio, float) and math.isnan(context_ratio):
+        context_ratio = 1.0 if signals.context_known else 0.0
+    free_disk_gb = signals.free_disk_gb
+    if isinstance(free_disk_gb, float) and math.isnan(free_disk_gb):
+        free_disk_gb = 0.0
+    free_ram_gb = signals.free_ram_gb
+    if isinstance(free_ram_gb, float) and math.isnan(free_ram_gb):
+        free_ram_gb = 0.0
+    return context_ratio, free_disk_gb, free_ram_gb
+
+
 def evaluate(signals: HealthSignals, *, loop_threshold: int = 3, failure_limit: int = 3) -> Decision:
     """Deterministic decision ladder. Precedence is part of the contract and pinned by tests:
 
@@ -253,6 +273,7 @@ def evaluate(signals: HealthSignals, *, loop_threshold: int = 3, failure_limit: 
     unknown side effects > permission/modality > dead model > retry budget >
     disk/RAM pressure > continue.
     """
+    context_ratio, free_disk_gb, free_ram_gb = _finite_measurements(signals)
     if signals.user_interrupted:
         return Decision(DecisionKind.SAFE_STOP,
                         ("user interrupted; stop safely and keep state for resume",),
@@ -265,7 +286,7 @@ def evaluate(signals: HealthSignals, *, loop_threshold: int = 3, failure_limit: 
         return Decision(DecisionKind.SAFE_STOP,
                         (f"{signals.consecutive_failures} consecutive failures; circuit breaker open",),
                         ("model_crash_loop",))
-    if signals.protected_overflow or signals.context_ratio >= 1.0:
+    if signals.protected_overflow or context_ratio >= 1.0:
         return Decision(DecisionKind.SPLIT_TASK,
                         ("protected instructions do not fit this context; split the task or use a larger-context model at the next boundary",),
                         ("ctx_protected_overflow", "ctx_silent_server_truncation"))
@@ -273,7 +294,7 @@ def evaluate(signals: HealthSignals, *, loop_threshold: int = 3, failure_limit: 
         return Decision(DecisionKind.PAUSE_AND_ASK_USER,
                         ("model context length unknown; probe it before substantial sends",),
                         ("ctx_unknown_model_limit",))
-    if signals.context_ratio >= 0.8:
+    if context_ratio >= 0.8:
         return Decision(DecisionKind.COMPACT_CONTEXT,
                         ("context at or above 80% of usable budget; summarise older turns",),
                         ("ctx_silent_server_truncation",))
@@ -297,11 +318,11 @@ def evaluate(signals: HealthSignals, *, loop_threshold: int = 3, failure_limit: 
         return Decision(DecisionKind.RESTART_MODEL,
                         ("repeated failures but one restart remains in budget",),
                         ("model_crash_loop",))
-    if signals.free_disk_gb < 1.0:
+    if free_disk_gb < 1.0:
         return Decision(DecisionKind.PAUSE_AND_ASK_USER,
                         ("disk nearly full; stop write-producing work",),
                         ("disk_full",))
-    if signals.free_ram_gb < 0.5:
+    if free_ram_gb < 0.5:
         return Decision(DecisionKind.PAUSE_AND_ASK_USER,
                         ("RAM pressure critical; do not load more models",),
                         ("ram_pressure", "memory_contention_two_models"))

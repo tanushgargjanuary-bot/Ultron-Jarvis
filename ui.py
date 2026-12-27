@@ -953,6 +953,25 @@ class SetupOverlay(QWidget):
                               8, color=C.PRI_DIM))
         layout.addWidget(_sep())
 
+        # ── 0. paste any key; the platform is recognised ─────────────────────
+        # One field for every machine, including one with no room for a local
+        # model: paste whatever API key the user has and the platform is
+        # detected from the key's format, selected below, and named in the
+        # hint line. Detection is offline (providers.key_detect); ambiguous
+        # shapes are shown as options, never guessed.
+        layout.addWidget(_lbl("START HERE — PASTE ANY API KEY", 8,
+                              color=C.TEXT_DIM, align=Qt.AlignmentFlag.AlignLeft))
+        layout.addWidget(_lbl("One key is enough — no downloads and no local model needed. "
+                              "A cloud key runs on any PC.",
+                              8, color=C.PRI_DIM, align=Qt.AlignmentFlag.AlignLeft))
+        self._any_key_input = _field("paste a Gemini / Groq / OpenAI / DeepSeek / … key")
+        self._any_key_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self._any_key_input.textChanged.connect(self._on_any_key_hint)
+        self._any_key_input.editingFinished.connect(self._apply_any_key)
+        layout.addWidget(self._any_key_input)
+        self._any_hint = _lbl("", 8, color=C.ACC2, align=Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(self._any_hint)
+
         # ── 1. the Live brain ────────────────────────────────────────────────
         layout.addWidget(_lbl("GEMINI LIVE  (voice, camera, the conversation)",
                               8, color=C.TEXT_DIM, align=Qt.AlignmentFlag.AlignLeft))
@@ -1011,6 +1030,7 @@ class SetupOverlay(QWidget):
 
         self._prov_key_input = _field("API key (not needed for a local server)")
         self._prov_key_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self._prov_key_input.textChanged.connect(self._on_prov_key_hint)
         layout.addWidget(self._prov_key_input)
 
         add_row = QHBoxLayout(); add_row.setSpacing(6)
@@ -1124,6 +1144,108 @@ class SetupOverlay(QWidget):
         )
         if local is True:
             self._prov_key_input.clear()
+
+    def _combo_index_for(self, provider_id: str) -> int:
+        """Row of the service combo carrying this catalog id, or -1."""
+        for index in range(self._svc_combo.count()):
+            if self._svc_combo.itemData(index) == provider_id:
+                return index
+        return -1
+
+    def _detect_any_key(self):
+        """(key, detection, plan) for the paste-any-key field, or None.
+
+        Imported lazily like the catalog: the detector is pure stdlib, but
+        providers/ stays untouched on an ordinary launch, and this screen
+        must still open if the import ever fails.
+        """
+        key = self._any_key_input.text().strip()
+        if not key:
+            return None
+        try:
+            from providers.key_detect import application_plan, detect_api_key
+            det = detect_api_key(key)
+            return key, det, application_plan(det)
+        except Exception:
+            return None
+
+    def _on_any_key_hint(self, _text: str):
+        """Live, non-destructive: name the platform the pasted key looks like.
+
+        Fires per keystroke, so it only ever sets the hint line — applying
+        (moving the key into its field, selecting the platform) waits for
+        editingFinished, when a typed key is complete rather than truncated
+        mid-entry at the first recognisable prefix.
+        """
+        found = self._detect_any_key()
+        if found is None:
+            self._any_hint.setText("")
+            return
+        _key, det, plan = found
+        if plan["slot"] == "gemini_api_key":
+            self._any_hint.setText(f"Looks like {det.label} — press Tab or Enter to set the voice brain.")
+        elif plan["slot"] == "provider":
+            self._any_hint.setText(f"Looks like {det.label} — press Tab or Enter to select that platform.")
+        elif det.confidence == "ambiguous":
+            names = " or ".join(label for _pid, label, _kind in det.candidates)
+            self._any_hint.setText(f"That key shape matches {names} — pick the platform below.")
+        elif det.provider_id and not det.supported:
+            self._any_hint.setText(f"Detected {det.label} — no preset in this build; choose 'Something else' below.")
+        elif det.confidence != "unknown":
+            self._any_hint.setText(f"Looks like {det.label} — press Tab or Enter to apply.")
+        else:
+            self._any_hint.setText("")
+
+    def _apply_any_key(self):
+        """editingFinished: move the key into its detected home and select it.
+
+        Gemini keys go to the Live-brain field; catalog platforms select
+        their combo row (which fills address/model defaults) and receive
+        the key in the provider key field. Ambiguous, unknown and
+        preset-less detections change nothing — the hint already said why.
+        """
+        found = self._detect_any_key()
+        if found is None:
+            return
+        key, det, plan = found
+        if plan["slot"] not in ("gemini_api_key", "provider"):
+            return
+        self._any_key_input.blockSignals(True)
+        self._any_key_input.clear()
+        self._any_key_input.blockSignals(False)
+        if plan["slot"] == "gemini_api_key":
+            self._key_input.setText(key)
+            self._any_hint.setText(f"✓ {det.label} detected — voice brain set (field 2 below).")
+            return
+        index = self._combo_index_for(plan["provider_id"])
+        if index >= 0:
+            self._svc_combo.setCurrentIndex(index)
+        self._prov_key_input.setText(key)
+        self._any_hint.setText(
+            f"✓ Detected: {det.label} — platform set below. Type the model name, then ADD PROVIDER.")
+
+    def _on_prov_key_hint(self, _text: str):
+        """Hint only, never auto-switch: flag a key/platform mismatch live.
+
+        The platform combo is the user's explicit choice; silently changing
+        it while they type would fight them. A certain/likely detection for
+        a different supported platform just says so in the hint line.
+        """
+        key = self._prov_key_input.text().strip()
+        if len(key) < 20:
+            return
+        try:
+            from providers.key_detect import detect_api_key
+            det = detect_api_key(key)
+        except Exception:
+            return
+        if det.confidence not in ("certain", "likely") or not det.supported:
+            return
+        if det.provider_id == "gemini":
+            self._any_hint.setText("That is a Gemini key — it belongs in the voice-brain field (2 below).")
+        elif det.provider_id != self._current_entry()["id"]:
+            self._any_hint.setText(
+                f"That looks like a {det.label} key — the platform below is set to something else.")
 
     def _add_provider(self):
         """Check the address, model and key typed for a provider and add it to the list that will be
@@ -1269,7 +1391,7 @@ class SetupOverlay(QWidget):
         """
         key = self._key_input.text().strip()
         if not key and not self._added:
-            self._error.setText("Enter a Gemini key, or add at least one provider.")
+            self._error.setText("Paste an API key at the top, or add at least one provider below.")
             self._mark_key_bad(True)
             return
         self._mark_key_bad(False)
@@ -1818,6 +1940,8 @@ class ToolsOverlay(QWidget):
 
     _OW, _OH = 720, 520
 
+    health_result = pyqtSignal(str)   # full report text from RUN HEALTH CHECK
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
@@ -1856,6 +1980,22 @@ class ToolsOverlay(QWidget):
         """)
         lay.addWidget(self._tabs, 1)
 
+        health_btn = QPushButton("▸  RUN HEALTH CHECK")
+        health_btn.setFixedHeight(30)
+        health_btn.setFont(QFont("Courier New", 9))
+        health_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        health_btn.setStyleSheet(f"""
+            QPushButton {{
+                background: transparent; color: {C.PRI};
+                border: 1px solid {C.PRI_DIM}; border-radius: 3px;
+            }}
+            QPushButton:hover {{
+                background: {C.PRI_GHO}; border: 1px solid {C.PRI};
+            }}
+        """)
+        health_btn.clicked.connect(self._run_health_check)
+        lay.addWidget(health_btn)
+
         close_btn = QPushButton("CLOSE")
         close_btn.setFixedHeight(30)
         close_btn.setFont(QFont("Courier New", 9))
@@ -1873,6 +2013,33 @@ class ToolsOverlay(QWidget):
         self.reload()
 
     # -- data -----------------------------------------------------------------
+    def _run_health_check(self):
+        """Run the predetermined checks in a subprocess; the report is typed into the log.
+
+        Off the UI thread (a disk scan can take seconds) and out of process
+        (a hung probe times out in the child, never freezes this window).
+        The signal crosses threads exactly the way LogWidget._sig does.
+        """
+        import subprocess
+        import sys
+        import threading
+        from pathlib import Path
+
+        def _worker():
+            try:
+                proc = subprocess.run(
+                    [sys.executable, "-m", "ultron_workers.health_check",
+                     "--root", str(Path(__file__).resolve().parent)],
+                    capture_output=True, text=True, timeout=180, check=False,
+                )
+                text = (proc.stdout or proc.stderr or "").strip()
+            except Exception as exc:  # reported in the log, never raised into Qt
+                text = f"health check could not run: {exc!r}"
+            self.health_result.emit(text or "health check produced no output")
+
+        self._count.setText("running health checks…")
+        threading.Thread(target=_worker, daemon=True, name="health-check").start()
+
     def reload(self):
         """Build the tabs from the catalog. Failure is shown, never swallowed."""
         try:
@@ -7438,6 +7605,7 @@ class MainWindow(QMainWindow):
             except Exception:
                 pass
         ov = ToolsOverlay(parent=self.centralWidget())
+        ov.health_result.connect(self._on_health_result)
         self._centre_overlay(ov)
         self._tools_overlay = ov
 
@@ -7672,6 +7840,11 @@ class MainWindow(QMainWindow):
         self._place_overlay(ov, SetupOverlay._OW, SetupOverlay._OH)
         QTimer.singleShot(0, lambda o=ov: self._place_overlay(
             o, SetupOverlay._OW, SetupOverlay._OH))
+
+    def _on_health_result(self, text: str):
+        """Type a health-check report into the log, one predetermined line at a time."""
+        for line in str(text).splitlines() or ["health check produced no output"]:
+            self._log.append_log(line)
 
     def _on_setup_done(self, answer: dict):
         """Write the first-run answers WITHOUT erasing what is already set.

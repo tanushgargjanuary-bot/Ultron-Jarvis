@@ -163,7 +163,7 @@ def _pair_universe(dims):
 def _pair_gain(row, k, rv, uncovered, unset):
     """How many still-uncovered pairs placing value rv at dimension k closes."""
     gain = 0
-    for (x, y, ra, rb), (va, vb) in uncovered.items():
+    for (x, y, ra, rb), (_va, _vb) in uncovered.items():
         if x == k and rb == rv and row[y] is not unset and repr(row[y]) == rb:
             gain += 1
         elif y == k and ra == rv and row[x] is not unset and repr(row[x]) == ra:
@@ -534,19 +534,33 @@ def cover(dim_values, rng: random.Random, t=None):
 # Spec oracles (the irreducible human input: documented contracts)
 # ===========================================================================
 
+def _ladder_measurements(s):
+    context_ratio = s.context_ratio
+    if isinstance(context_ratio, float) and math.isnan(context_ratio):
+        context_ratio = 1.0 if s.context_known else 0.0
+    free_disk_gb = s.free_disk_gb
+    if isinstance(free_disk_gb, float) and math.isnan(free_disk_gb):
+        free_disk_gb = 0.0
+    free_ram_gb = s.free_ram_gb
+    if isinstance(free_ram_gb, float) and math.isnan(free_ram_gb):
+        free_ram_gb = 0.0
+    return context_ratio, free_disk_gb, free_ram_gb
+
+
 def ref_ladder_kind(s, loop_threshold: int, failure_limit: int) -> str:
     """evaluate()'s documented precedence, transcribed as the oracle."""
+    context_ratio, free_disk_gb, free_ram_gb = _ladder_measurements(s)
     if s.user_interrupted:
         return "safe_stop"
     if s.repeated_actions >= loop_threshold:
         return "pause_and_ask_user"
     if s.consecutive_failures >= failure_limit:
         return "safe_stop"
-    if s.protected_overflow or s.context_ratio >= 1.0:
+    if s.protected_overflow or context_ratio >= 1.0:
         return "split_task"
     if not s.context_known:
         return "pause_and_ask_user"
-    if s.context_ratio >= 0.8:
+    if context_ratio >= 0.8:
         return "compact_context"
     if s.side_effect_unknown:
         return "pause_and_ask_user"
@@ -558,9 +572,9 @@ def ref_ladder_kind(s, loop_threshold: int, failure_limit: int) -> str:
         return "restart_model"
     if s.consecutive_failures >= 2:
         return "restart_model"
-    if s.free_disk_gb < 1.0:
+    if free_disk_gb < 1.0:
         return "pause_and_ask_user"
-    if s.free_ram_gb < 0.5:
+    if free_ram_gb < 0.5:
         return "pause_and_ask_user"
     return "continue"
 
@@ -576,7 +590,7 @@ def ref_gate(kind, category, mode, keys) -> str:
     sensitive = (
         not isinstance(category, str)
         or category in CU.SENSITIVE_CATEGORIES
-        or any(isinstance(k, str) and k.casefold() in {"delete", "backspace"} for k in keys)
+        or any(isinstance(k, str) and k.strip().casefold() in {"delete", "backspace"} for k in keys)
         or any(not isinstance(k, str) for k in keys))
     return "review" if sensitive else "allow"
 
@@ -930,7 +944,7 @@ def hunt_emergencies(rng, scale, seed):
         bools, (repeated, failures, ratio, disk, ram, lt, fl) = case
         s = EM.HealthSignals(repeated_actions=repeated, consecutive_failures=failures,
                              context_ratio=ratio, free_disk_gb=disk, free_ram_gb=ram,
-                             **dict(zip(bool_fields, bools)))
+                             **dict(zip(bool_fields, bools, strict=False)))
         d = EM.evaluate(s, loop_threshold=lt, failure_limit=fl)
         want = ref_ladder_kind(s, lt, fl)
         if d.kind.value != want:
@@ -965,7 +979,7 @@ def hunt_breaker(rng, scale, seed):
             return (min(obj.consecutive_failures, _lim), ret)
 
         sub = explore_graph(f"breaker-graph-limit{limit}", (0, None), ["F", "S", "R"],
-                            ref_apply, lambda: EM.CircuitBreaker(limit), real_apply,
+                            ref_apply, lambda limit=limit: EM.CircuitBreaker(limit), real_apply,
                             key=lambda s: s)
         result.cases += sub.cases
         result.violations += sub.violations
@@ -1907,7 +1921,7 @@ def _parsers_hint(seed, scale):
     value_pool = [0, 1, -1, 8192, 2 ** 31, float("inf"), float("nan"), 0.5, 8192.9,
                   True, False, "8192", None, -0.5]
     hint_cases = []
-    for i, kv in enumerate(itertools.product(range(len(value_pool)), repeat=1)):
+    for _i, kv in enumerate(itertools.product(range(len(value_pool)), repeat=1)):
         hint_cases.append((("max_context_length", value_pool[kv[0]]),))
     crng = random.Random(seed ^ 0x1117)
     for _ in range(_pick(scale, 1500, 500)):
@@ -2293,7 +2307,7 @@ def _eval_inputs():
                 (0, 0, 0.0, 99.0, 0.5)]    # exact RAM boundary
     out = []
     for bools in itertools.product([False, True], repeat=8):
-        base = dict(zip(fields, bools))
+        base = dict(zip(fields, bools, strict=False))
         for rep, fail, ratio, disk, ram in numerics:
             for lt, fl in ((3, 3), (1, 5)):
                 out.append((EM.HealthSignals(

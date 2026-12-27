@@ -35,6 +35,7 @@ DELIBERATE LIMITS
 
 from __future__ import annotations
 
+import atexit
 import json
 import re
 import threading
@@ -118,12 +119,28 @@ def _clamp(value, low=0.0, high=1.0) -> float:
 
 
 class Ledger:
-    """The metacognitive record. One JSON file, written atomically."""
+    """The metacognitive record. One JSON file, written atomically.
+
+    Writes are batched (see _save): record_* calls coalesce into one
+    write per SAVE_DELAY_S window, flushed at most SAVE_MAX_WAIT_S late
+    under a continuous burst, and always on flush()/close()/exit.
+    In-memory reads always see the latest state; a hard crash inside
+    the window can lose the most recent rows. This ledger is learning
+    state, not the evidence store - evidence durability is unchanged.
+    """
+
+    SAVE_DELAY_S = 0.5
+    SAVE_MAX_WAIT_S = 2.0
 
     def __init__(self, path: Path | str) -> None:
         self.path = Path(path)
         self._lock = threading.RLock()
         self._data = self._load()
+        self._dirty = False
+        self._dirty_since: float | None = None
+        self._save_timer: threading.Timer | None = None
+        self._save_error = ""
+        atexit.register(self._flush_quietly)
 
     # ------------------------------------------------------------------ storage
     def _empty(self) -> dict:
@@ -148,11 +165,106 @@ class Ledger:
         return data
 
     def _save(self) -> None:
+        """Mark the ledger dirty and schedule a batched write. Callers hold the lock.
+
+        Trailing debounce: repeated records within SAVE_DELAY_S coalesce
+        into one write; SAVE_MAX_WAIT_S caps how long a continuous burst
+        can defer it. Only the file lags - in-memory state is current.
+        The one exception: while no file exists yet, the first record
+        writes through, so the ledger is its one local file from its
+        first use (later records batch as above).
+        """
+        now = time.monotonic()
+        if self._dirty_since is None:
+            self._dirty_since = now
+        self._dirty = True
+        if not self.path.exists():
+            self._write_now_locked()
+            return
+        if now - self._dirty_since >= self.SAVE_MAX_WAIT_S:
+            self._write_now_locked()
+            return
+        if self._save_timer is not None:
+            self._save_timer.cancel()
+        timer = threading.Timer(self.SAVE_DELAY_S, self._flush_from_timer)
+        timer.daemon = True
+        self._save_timer = timer
+        timer.start()
+
+    def _flush_from_timer(self) -> None:
+        try:
+            self.flush()
+        except OSError as exc:
+            with self._lock:
+                self._save_error = f"{type(exc).__name__}: {exc}"
+                # stays dirty: the next record or flush retries the write
+
+    def flush(self) -> None:
+        """Write the ledger now if dirty. Safe from any thread."""
+        with self._lock:
+            self._write_now_locked()
+
+    def _flush_quietly(self) -> None:
+        try:
+            self.flush()
+        except Exception:
+            pass  # an atexit hook must never raise or print
+
+    def close(self) -> None:
+        """Flush pending state and drop the exit hook. Idempotent."""
+        atexit.unregister(self._flush_quietly)
+        self.flush()
+
+    def verify(self) -> dict:
+        """Flush, reload from disk, and compare against memory — aloud.
+
+        This is the ledger self-check: debounced writes trade a crash
+        window for speed, so the receipt for that trade is a read-back
+        comparison, not an assumption. Returns a plain dict (JSON-ready):
+        ``ok`` is True only when the on-disk ledger exactly matches the
+        in-memory one (predictions, lessons, strategies); counts are
+        reported either way so any loss is sized, not hidden. A failed
+        flush is reported as ``ok: False`` with the error in ``detail``.
+        """
+        try:
+            self.flush()
+        except OSError as exc:
+            return {"ok": False,
+                    "detail": f"flush failed: {type(exc).__name__}: {exc}",
+                    "memory_predictions": 0, "disk_predictions": 0,
+                    "memory_lessons": 0, "disk_lessons": 0,
+                    "memory_strategies": 0, "disk_strategies": 0}
+        with self._lock:
+            memory = self._data
+            disk = self._load()
+            ok = disk == memory
+            return {
+                "ok": ok,
+                "memory_predictions": len(memory["predictions"]),
+                "disk_predictions": len(disk["predictions"]),
+                "memory_lessons": len(memory["lessons"]),
+                "disk_lessons": len(disk["lessons"]),
+                "memory_strategies": len(memory["strategies"]),
+                "disk_strategies": len(disk["strategies"]),
+                "detail": ("on-disk ledger matches memory" if ok else
+                           "on-disk ledger differs from memory (see counts)"),
+            }
+
+    def _write_now_locked(self) -> None:
+        """The atomic write itself. Caller holds the lock; no-op when clean."""
+        if self._save_timer is not None:
+            self._save_timer.cancel()
+            self._save_timer = None
+        if not self._dirty:
+            return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         temporary = self.path.with_suffix(".tmp")
         temporary.write_text(json.dumps(self._data, ensure_ascii=False, indent=1),
                              encoding="utf-8")
         temporary.replace(self.path)
+        self._dirty = False
+        self._dirty_since = None
+        self._save_error = ""
 
     # -------------------------------------------------------------- predictions
     def record_prediction(self, claim: str, confidence: float, domain: str = "general") -> dict:

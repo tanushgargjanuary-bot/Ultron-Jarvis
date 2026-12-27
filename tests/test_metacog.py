@@ -239,6 +239,7 @@ class Persistence(Temp):
     def test_the_record_survives_a_restart(self):
         row = self.ledger.record_prediction("x", 0.7, "python")
         self.ledger.resolve_prediction(row["id"], "correct")
+        self.ledger.flush()  # clean shutdown; records batch on a timer otherwise
         again = Ledger(self.path)
         self.assertEqual(again.calibration()["n"], 1)
         self.assertEqual(again.calibration()["domain"], "all")
@@ -248,8 +249,40 @@ class Persistence(Temp):
         recovery = Ledger(self.path)
         self.assertEqual(recovery.calibration()["n"], 0)
         recovery.record_prediction("still works", 0.5)
+        recovery.flush()
         self.assertEqual(json.loads(self.path.read_text())["predictions"][0]["claim"],
                          "still works")
+
+    def test_first_record_creates_the_file_later_records_batch(self):
+        # The ledger is one local file from its first use: the first
+        # record writes through. Later records batch on the timer /
+        # flush, not synchronously per record. (Probe that motivated
+        # batching: 200 records caused 200 full-file rewrites.)
+        self.ledger.record_prediction("first", 0.5)
+        claims = [r["claim"] for r in json.loads(self.path.read_text())["predictions"]]
+        self.assertEqual(claims, ["first"], "the first record must create the file")
+        self.ledger.record_prediction("second", 0.5)
+        claims = [r["claim"] for r in json.loads(self.path.read_text())["predictions"]]
+        self.assertEqual(claims, ["first"], "later records batch, not per-record writes")
+        self.ledger.flush()
+        claims = [r["claim"] for r in json.loads(self.path.read_text())["predictions"]]
+        self.assertEqual(claims, ["first", "second"])
+
+    def test_the_timer_flushes_without_an_explicit_call(self):
+        original = Ledger.SAVE_DELAY_S
+        Ledger.SAVE_DELAY_S = 0.05
+        try:
+            # The first record writes through (creates the file); the
+            # timer governs the records after it.
+            self.ledger.record_prediction("first", 0.5)
+            self.ledger.record_prediction("timed", 0.5)
+            timer = self.ledger._save_timer
+            self.assertIsNotNone(timer)
+            timer.join(timeout=3.0)
+        finally:
+            Ledger.SAVE_DELAY_S = original
+        claims = [r["claim"] for r in json.loads(self.path.read_text())["predictions"]]
+        self.assertEqual(claims, ["first", "timed"])
 
     def test_the_file_is_written_atomically(self):
         self.ledger.record_prediction("x", 0.5)
