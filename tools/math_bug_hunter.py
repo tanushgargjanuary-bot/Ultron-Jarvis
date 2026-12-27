@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import argparse
 import ast
+import importlib.util
 import copy
 import dataclasses
 import itertools
@@ -62,7 +63,6 @@ import subprocess
 import sys
 import tempfile
 import time
-import types
 import zlib
 from collections import deque
 from pathlib import Path
@@ -101,6 +101,17 @@ def _unique(seq):
     return out
 
 
+def _boundary_keep(v, lo, hi) -> bool:
+    """True if a pooled value survives the lo/hi window (non-numbers always do)."""
+    if not isinstance(v, (int, float)) or isinstance(v, bool):
+        return True
+    if lo is not None and v < lo:
+        return False
+    if hi is not None and v > hi:
+        return False
+    return True
+
+
 def boundary_pool(constants, lo=None, hi=None, extra=()) -> list:
     """c-1/c/c+1 for ints, nextafter neighbours for non-integral floats.
 
@@ -131,18 +142,42 @@ def boundary_pool(constants, lo=None, hi=None, extra=()) -> list:
         for c in floats:
             vals += [c, math.nextafter(c, math.inf), math.nextafter(c, -math.inf)]
     vals += list(extra)
-    out = []
-    for v in _unique(vals):
-        if isinstance(v, (int, float)) and not isinstance(v, bool):
-            if lo is not None and v < lo:
-                continue
-            if hi is not None and v > hi:
-                continue
-        out.append(v)
+    out = [v for v in _unique(vals) if _boundary_keep(v, lo, hi)]
     try:
         return sorted(out)
     except TypeError:
         return sorted(out, key=repr)
+
+
+def _pair_universe(dims):
+    """Every (i, j, a, b) pair across dimension pairs, repr-keyed."""
+    uncovered = {}
+    for i in range(len(dims)):
+        for j in range(i + 1, len(dims)):
+            for a in dims[i]:
+                for b in dims[j]:
+                    uncovered[(i, j, repr(a), repr(b))] = (a, b)
+    return uncovered
+
+
+def _pair_gain(row, k, rv, uncovered, unset):
+    """How many still-uncovered pairs placing value rv at dimension k closes."""
+    gain = 0
+    for (x, y, ra, rb), (va, vb) in uncovered.items():
+        if x == k and rb == rv and row[y] is not unset and repr(row[y]) == rb:
+            gain += 1
+        elif y == k and ra == rv and row[x] is not unset and repr(row[x]) == ra:
+            gain += 1
+    return gain
+
+
+def _best_pair_value(row, k, dom_k, uncovered, unset):
+    best, best_gain = dom_k[0], -1
+    for v in dom_k:
+        gain = _pair_gain(row, k, repr(v), uncovered, unset)
+        if gain > best_gain:
+            best_gain, best = gain, v
+    return best
 
 
 def pairwise(dim_values, rng: random.Random):
@@ -154,12 +189,7 @@ def pairwise(dim_values, rng: random.Random):
     """
     dims = [_unique(list(v)) for v in dim_values]
     # repr-keyed so unhashable jungle values ([]) can appear in domains
-    uncovered = {}
-    for i in range(len(dims)):
-        for j in range(i + 1, len(dims)):
-            for a in dims[i]:
-                for b in dims[j]:
-                    uncovered[(i, j, repr(a), repr(b))] = (a, b)
+    uncovered = _pair_universe(dims)
     total = len(uncovered)
     rows = []
     unset = object()  # NOT None: None is a legitimate domain value
@@ -172,18 +202,7 @@ def pairwise(dim_values, rng: random.Random):
         for k in range(len(dims)):
             if row[k] is not unset:
                 continue
-            best, best_gain = dims[k][0], -1
-            for v in dims[k]:
-                gain = 0
-                rv = repr(v)
-                for (x, y, ra, rb), (va, vb) in uncovered.items():
-                    if x == k and rb == rv and row[y] is not unset and repr(row[y]) == rb:
-                        gain += 1
-                    elif y == k and ra == rv and row[x] is not unset and repr(row[x]) == ra:
-                        gain += 1
-                if gain > best_gain:
-                    best_gain, best = gain, v
-            row[k] = best
+            row[k] = _best_pair_value(row, k, dims[k], uncovered, unset)
         rows.append(tuple(row))
         # Removal must be repr-exact like the keys: == would conflate
         # 1 / True / 1.0 (type-jungle domains) and drop genuinely
@@ -203,60 +222,85 @@ def cartesian(dim_values, cap: int):
     return [tuple(r) for r in itertools.product(*dims)]
 
 
+def _shrink_bool(x):
+    if x:
+        yield False
+
+
+def _shrink_int(x):
+    seen = set()
+    for v in (0, 1, -1, 2, x // 2 if x >= 0 else -((-x) // 2)):
+        if v != x and v not in seen:
+            seen.add(v)
+            yield v
+
+
+def _shrink_float(x):
+    for v in (0.0, x / 2):
+        if v != x and not (isinstance(v, float) and math.isnan(v)):
+            yield v
+
+
+def _shrink_text(x):
+    if x:
+        yield x[:0]
+        yield x[: len(x) // 2]
+        yield x[:-1]
+
+
+def _shrink_seq(x):
+    seq_type = type(x)
+    if len(x):
+        yield seq_type()
+        yield x[: len(x) // 2]
+        yield x[1:]
+        yield x[:-1]
+        for idx, el in enumerate(x):
+            for v in _shrink_variants(el):
+                if seq_type is tuple:
+                    yield x[:idx] + (v,) + x[idx + 1:]
+                else:
+                    yield x[:idx] + [v] + x[idx + 1:]
+
+
+def _shrink_dict(x):
+    if x:
+        for k in list(x):
+            d = dict(x)
+            del d[k]
+            yield d
+        for k, v in list(x.items()):
+            for nv in _shrink_variants(v):
+                d = dict(x)
+                d[k] = nv
+                yield d
+
+
+def _shrink_set(x):
+    if x:
+        yield set()
+        for el in list(x)[:1]:
+            yield x - {el}
+
+
+_SHRINKERS = [
+    (lambda x: isinstance(x, bool), _shrink_bool),
+    (lambda x: isinstance(x, int) and not isinstance(x, bool), _shrink_int),
+    (lambda x: isinstance(x, float), _shrink_float),
+    (lambda x: isinstance(x, str), _shrink_text),
+    (lambda x: isinstance(x, bytes), _shrink_text),
+    (lambda x: isinstance(x, (list, tuple)), _shrink_seq),
+    (lambda x: isinstance(x, dict), _shrink_dict),
+    (lambda x: isinstance(x, set), _shrink_set),
+]
+
+
 def _shrink_variants(x):
     """One-step simplifications of a case, recursively. Lazy generator."""
-    if isinstance(x, bool):
-        if x:
-            yield False
-    elif isinstance(x, int):
-        seen = set()
-        for v in (0, 1, -1, 2, x // 2 if x >= 0 else -((-x) // 2)):
-            if v != x and v not in seen:
-                seen.add(v)
-                yield v
-    elif isinstance(x, float):
-        for v in (0.0, x / 2):
-            if v != x and not (isinstance(v, float) and math.isnan(v)):
-                yield v
-    elif isinstance(x, str):
-        if x:
-            yield ""
-            yield x[: len(x) // 2]
-            yield x[:-1]
-    elif isinstance(x, bytes):
-        if x:
-            yield b""
-            yield x[: len(x) // 2]
-            yield x[:-1]
-    elif isinstance(x, (list, tuple)):
-        seq_type = type(x)
-        if len(x):
-            yield seq_type()
-            yield x[: len(x) // 2]
-            yield x[1:]
-            yield x[:-1]
-            for idx, el in enumerate(x):
-                for v in _shrink_variants(el):
-                    if seq_type is tuple:
-                        yield x[:idx] + (v,) + x[idx + 1:]
-                    else:
-                        yield x[:idx] + [v] + x[idx + 1:]
-    elif isinstance(x, dict):
-        if x:
-            for k in list(x):
-                d = dict(x)
-                del d[k]
-                yield d
-            for k, v in list(x.items()):
-                for nv in _shrink_variants(v):
-                    d = dict(x)
-                    d[k] = nv
-                    yield d
-    elif isinstance(x, set):
-        if x:
-            yield set()
-            for el in list(x)[:1]:
-                yield x - {el}
+    for pred, fn in _SHRINKERS:
+        if pred(x):
+            yield from fn(x)
+            return
 
 
 def shrink(case, violates, max_evals: int = 250):
@@ -609,7 +653,8 @@ _SUMMARISERS = {
 }
 
 
-def _context_case_violation(case):
+def _ctx_build(case):
+    """Build the manager for a context case; None for invalid domain points."""
     ctx, prot_sizes, epis_sizes, summ = case
     try:
         cm = CM.ContextManager(ctx, summariser=_SUMMARISERS[summ % len(_SUMMARISERS)])
@@ -621,28 +666,55 @@ def _context_case_violation(case):
         cm.add("user", "P" * s, kind=kind, protected=(kind == "episodic"))
     for s in epis_sizes:
         cm.add("user", "m" * s, kind="episodic")
-    before = cm.messages
+    return ctx, cm, prot_sizes, epis_sizes, cm.messages
+
+
+def _ctx_usable_violation(ctx, cm):
     # usable formula (C0b) — part of the documented contract
     want_usable = 0 if ctx == 0 else int(ctx * 0.8)
     if cm.usable_tokens != want_usable:
         return f"usable_tokens={cm.usable_tokens} != formula {want_usable}"
-    p = cm.prepare()
+    return None
+
+
+def _ctx_budget_violation(cm, p, before):
     if cm.messages != before:
         return "prepare() mutated manager state"
     if p.estimated_tokens != sum(m.tokens for m in p.messages):
         return "estimated_tokens != sum of message tokens"
     if p.emergency is None and p.estimated_tokens > p.usable_tokens:
         return f"OVER BUDGET but ok: est={p.estimated_tokens} usable={p.usable_tokens}"
-    expect_prot = ["P" * s for s in prot_sizes]
+    return None
+
+
+def _ctx_protected_violation(p, expect_prot):
     sent_prot = [m.content for m in p.messages if m.is_protected]
     if sent_prot != expect_prot:
         return f"protected not preserved verbatim: {sent_prot!r} != {expect_prot!r}"
+    return None
+
+
+def _ctx_overflow_outcome(p, expect_prot):
+    """(handled, detail): an emergency short-circuits the remaining checks."""
     if p.emergency is not None and p.emergency.kind == "protected_overflow":
         if [m.content for m in p.messages] != expect_prot:
-            return "protected_overflow leaked episodic content"
-        return None
+            return True, "protected_overflow leaked episodic content"
+        return True, None
     if p.emergency is not None:
-        return None
+        return True, None
+    return False, None
+
+
+def _ctx_maximal_violation(cm, p, before, epis_sizes, kept):
+    if len(kept) < len(epis_sizes):
+        budget_left = cm.usable_tokens - sum(m.tokens for m in before if m.is_protected)
+        nxt = CM.estimate_tokens("m" * epis_sizes[len(epis_sizes) - len(kept) - 1])
+        if sum(m.tokens for m in kept) + nxt <= budget_left:
+            return "kept suffix is not maximal for the budget"
+    return None
+
+
+def _ctx_conservation_violation(cm, p, before, epis_sizes):
     kept = [m for m in p.messages if m.kind == "episodic" and not m.is_protected]
     if len(kept) + p.summarised_count + p.dropped_count != len(epis_sizes):
         return (f"conservation broken: kept={len(kept)} summarised={p.summarised_count} "
@@ -654,12 +726,84 @@ def _context_case_violation(case):
         return "more than one summary message"
     if p.summarised_count and (len(summaries) != 1 or not summaries[0].content.strip()):
         return "summarised_count > 0 without a non-empty summary message"
-    if len(kept) < len(epis_sizes):
-        budget_left = cm.usable_tokens - sum(m.tokens for m in before if m.is_protected)
-        nxt = CM.estimate_tokens("m" * epis_sizes[len(epis_sizes) - len(kept) - 1])
-        if sum(m.tokens for m in kept) + nxt <= budget_left:
-            return "kept suffix is not maximal for the budget"
-    return None
+    return _ctx_maximal_violation(cm, p, before, epis_sizes, kept)
+
+
+def _context_case_violation(case):
+    built = _ctx_build(case)
+    if built is None:
+        return None
+    ctx, cm, prot_sizes, epis_sizes, before = built
+    detail = _ctx_usable_violation(ctx, cm)
+    if detail is not None:
+        return detail
+    p = cm.prepare()
+    detail = _ctx_budget_violation(cm, p, before)
+    if detail is not None:
+        return detail
+    expect_prot = ["P" * s for s in prot_sizes]
+    detail = _ctx_protected_violation(p, expect_prot)
+    if detail is not None:
+        return detail
+    done, detail = _ctx_overflow_outcome(p, expect_prot)
+    if done:
+        return detail
+    return _ctx_conservation_violation(cm, p, before, epis_sizes)
+
+
+def _context_row_case(row):
+    ctx, np_, psize, ne, esize, style, summ = row
+    prot = tuple(psize for _ in range(np_))
+    if style == 0:
+        epis = tuple(esize for _ in range(ne))
+    elif style == 1:
+        epis = tuple(esize * (i + 1) // 2 for i in range(ne))
+    else:
+        epis = tuple(esize * (ne - i) for i in range(ne))
+    return (ctx, prot, epis, summ)
+
+
+def _context_random_cases(rng, scale, ctx_pool):
+    out = []
+    for _ in range(_pick(scale, 2500, 700)):
+        out.append((
+            rng.choice(ctx_pool),
+            tuple(rng.choice([0, 1, 5, 60, 400, 4000]) for _ in range(rng.randrange(0, 4))),
+            tuple(rng.choice([0, 1, 50, 400, 3000]) for _ in range(rng.randrange(0, 9))),
+            rng.randrange(0, 5),
+        ))
+    return out
+
+
+def _kept_episodic_count(ctx, prot, epis):
+    cm = CM.ContextManager(ctx)
+    for i, s in enumerate(prot):
+        cm.add("user", "P" * s, kind="system" if i == 0 else "goal")
+    for s in epis:
+        cm.add("user", "m" * s, kind="episodic")
+    p = cm.prepare()
+    return 0 if p.emergency else sum(
+        1 for m in p.messages if m.kind == "episodic" and not m.is_protected)
+
+
+def _context_ladder_check(result, rng, scale, ladder):
+    """C7: kept-count monotonicity along the ctx ladder, per conversation."""
+    mono_violations = 0
+    for _ in range(_pick(scale, 120, 40)):
+        prot = tuple(rng.choice([0, 5, 60]) for _ in range(rng.randrange(0, 3)))
+        epis = tuple(rng.choice([0, 50, 400]) for _ in range(rng.randrange(1, 7)))
+        prev = -1
+        for ctx in ladder:
+            case = (ctx, prot, epis, 0)
+            # count kept via a fresh manager (checker only validates; recount here)
+            kept = _kept_episodic_count(ctx, prot, epis)
+            result.cases += 1
+            if kept < prev:
+                mono_violations += 1
+                if len(result.examples) < 3:
+                    result.examples.append((case, f"kept count fell {prev}->{kept} at ctx={ctx}"))
+            prev = max(prev, kept)
+    return mono_violations
 
 
 def hunt_context(rng, scale, seed):
@@ -669,89 +813,42 @@ def hunt_context(rng, scale, seed):
     dims = [ctx_pool, [0, 1, 2, 3], [0, 5, 60, 400, 4000], [0, 1, 2, 5, 8],
             [0, 1, 60, 400, 3000], [0, 1, 2], [0, 1, 2, 3, 4]]
     rows, covered, total, t_used = cover(dims, rng)
-
-    def gen(row):
-        ctx, np_, psize, ne, esize, style, summ = row
-        prot = tuple(psize for _ in range(np_))
-        if style == 0:
-            epis = tuple(esize for _ in range(ne))
-        elif style == 1:
-            epis = tuple(esize * (i + 1) // 2 for i in range(ne))
-        else:
-            epis = tuple(esize * (ne - i) for i in range(ne))
-        return (ctx, prot, epis, summ)
-
-    cases = [gen(r) for r in rows]
-    for _ in range(_pick(scale, 2500, 700)):
-        cases.append((
-            rng.choice(ctx_pool),
-            tuple(rng.choice([0, 1, 5, 60, 400, 4000]) for _ in range(rng.randrange(0, 4))),
-            tuple(rng.choice([0, 1, 50, 400, 3000]) for _ in range(rng.randrange(0, 9))),
-            rng.randrange(0, 5),
-        ))
+    cases = [_context_row_case(r) for r in rows]
+    cases += _context_random_cases(rng, scale, ctx_pool)
     result = run_cases("context", cases, _context_case_violation,
                        {"pairwise": f"t={t_used} {covered}/{total}", "rows": len(rows)})
     # C7: kept-count monotonicity along the ctx ladder, per conversation.
     ladder = [c for c in [1, 3, 10, 50, 100, 500, 2000, 8192, 100000] if c in ctx_pool] or [100]
-    mono_violations = 0
-    for _ in range(_pick(scale, 120, 40)):
-        prot = tuple(rng.choice([0, 5, 60]) for _ in range(rng.randrange(0, 3)))
-        epis = tuple(rng.choice([0, 50, 400]) for _ in range(rng.randrange(1, 7)))
-        prev = -1
-        for ctx in ladder:
-            case = (ctx, prot, epis, 0)
-            # count kept via a fresh manager (checker only validates; recount here)
-            cm = CM.ContextManager(ctx)
-            for i, s in enumerate(prot):
-                cm.add("user", "P" * s, kind="system" if i == 0 else "goal")
-            for s in epis:
-                cm.add("user", "m" * s, kind="episodic")
-            p = cm.prepare()
-            kept = 0 if p.emergency else sum(
-                1 for m in p.messages if m.kind == "episodic" and not m.is_protected)
-            result.cases += 1
-            if kept < prev:
-                mono_violations += 1
-                if len(result.examples) < 3:
-                    result.examples.append((case, f"kept count fell {prev}->{kept} at ctx={ctx}"))
-            prev = max(prev, kept)
-    result.violations += mono_violations
+    result.violations += _context_ladder_check(result, rng, scale, ladder)
     result.coverage["ctx_ladder"] = f"{len(ladder)} contexts x {_pick(scale, 120, 40)} conversations"
     return result
 
 
-def hunt_carryover(rng, scale, seed):
-    ctx_pool = _unique(boundary_pool([c for c in MINED["context_manager"] if isinstance(c, int)],
-                                     -10, 200000, extra=[10, 100, 1000, 8192, 131072]))
-    dims = [ctx_pool, [0.0, 0.2, 0.5, 0.9, 0.99], ["", "[H]\n", "x" * 300],
-            [0, 1, 3, 7], [0, 1, 10, 300, 5000], [0, 1, 2]]
-    rows, covered, total, t_used = cover(dims, rng)
+def _carryover_violation(row):
+    ctx, ratio, heading, n, size, style = row
+    turns = ["t" * size for _ in range(n)]
+    if style == 2:
+        turns = ["", "  "] + turns
+    clean = [t.strip() for t in turns if t.strip()]
+    out = CM.build_carryover(turns, ctx, output_reserve_ratio=ratio, heading=heading)
+    if not clean:
+        return None if out == "" else f"expected empty carryover, got {out[:40]!r}"
+    if not out.startswith(heading):
+        return "carryover missing heading"
+    if len(out) > _carryover_bound(ctx, ratio, len(heading)):
+        return f"carryover len {len(out)} > bound {_carryover_bound(ctx, ratio, len(heading))}"
+    lines = out[len(heading):].split("\n") if out[len(heading):] else []
+    if lines and lines[-1] != clean[-1]:
+        if not (len(lines) == 1 and clean[-1].endswith(lines[-1])):
+            return "newest line not preserved (even truncated)"
+    elif lines != clean[len(clean) - len(lines):]:
+        return "selected lines are not a suffix"
+    return None
 
-    def checker(row):
-        ctx, ratio, heading, n, size, style = row
-        turns = ["t" * size for _ in range(n)]
-        if style == 2:
-            turns = ["", "  "] + turns
-        clean = [t.strip() for t in turns if t.strip()]
-        out = CM.build_carryover(turns, ctx, output_reserve_ratio=ratio, heading=heading)
-        if not clean:
-            return None if out == "" else f"expected empty carryover, got {out[:40]!r}"
-        if not out.startswith(heading):
-            return "carryover missing heading"
-        if len(out) > _carryover_bound(ctx, ratio, len(heading)):
-            return f"carryover len {len(out)} > bound {_carryover_bound(ctx, ratio, len(heading))}"
-        lines = out[len(heading):].split("\n") if out[len(heading):] else []
-        if lines and lines[-1] != clean[-1]:
-            if not (len(lines) == 1 and clean[-1].endswith(lines[-1])):
-                return "newest line not preserved (even truncated)"
-        elif lines != clean[len(clean) - len(lines):]:
-            return "selected lines are not a suffix"
-        return None
 
-    result = run_cases("carryover", rows, checker,
-                       {"pairwise": f"t={t_used} {covered}/{total}"})
-    # monotonicity chain over known contexts
-    ladder = [c for c in [1, 10, 100, 1000, 4096, 8192, 131072] ]
+def _carryover_ladder(result, rng, scale):
+    """Monotonicity chain over known contexts + unknown-context equivalence."""
+    ladder = [1, 10, 100, 1000, 4096, 8192, 131072]
     for _ in range(_pick(scale, 60, 20)):
         turns = ["t" * rng.choice([1, 50, 500]) for _ in range(rng.randrange(1, 8))]
         prev = -1
@@ -770,6 +867,17 @@ def hunt_carryover(rng, scale, seed):
         if len(outs) != 1:
             result.violations += 1
             result.examples.append((("unknown-ctx",), "ctx<=0 behaviours diverge"))
+
+
+def hunt_carryover(rng, scale, seed):
+    ctx_pool = _unique(boundary_pool([c for c in MINED["context_manager"] if isinstance(c, int)],
+                                     -10, 200000, extra=[10, 100, 1000, 8192, 131072]))
+    dims = [ctx_pool, [0.0, 0.2, 0.5, 0.9, 0.99], ["", "[H]\n", "x" * 300],
+            [0, 1, 3, 7], [0, 1, 10, 300, 5000], [0, 1, 2]]
+    rows, covered, total, t_used = cover(dims, rng)
+    result = run_cases("carryover", rows, _carryover_violation,
+                       {"pairwise": f"t={t_used} {covered}/{total}"})
+    _carryover_ladder(result, rng, scale)
     return result
 
 
@@ -989,6 +1097,19 @@ def hunt_gate(rng, scale, seed):
     return result
 
 
+def _spec_coord_ok(v) -> bool:
+    return not (isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= 1000)
+
+
+def _spec_keys_ok(a) -> bool:
+    return (1 <= len(a.keys) <= 4
+            and all(k.strip() and len(k.strip()) <= 32 for k in a.keys))
+
+
+def _spec_scroll_ok(a) -> bool:
+    return (-1000 <= a.dx <= 1000 and -1000 <= a.dy <= 1000 and (a.dx or a.dy))
+
+
 def _spec_valid(a) -> bool:
     """parse_action contract bounds. Constants asserted mined from source."""
     bounds = {1000, 2000, 4, 32, 500, 5000}
@@ -996,16 +1117,13 @@ def _spec_valid(a) -> bool:
     if a.kind not in CU.ACTION_KINDS or a.category not in CU.CATEGORIES:
         return False
     if a.kind in {"click", "move"}:
-        for v in (a.x, a.y):
-            if isinstance(v, bool) or not isinstance(v, int) or not 0 <= v <= 1000:
-                return False
+        if not all(_spec_coord_ok(v) for v in (a.x, a.y)):
+            return False
     if a.kind == "type" and not (isinstance(a.text, str) and 1 <= len(a.text) <= 2000):
         return False
-    if a.kind == "key" and not (1 <= len(a.keys) <= 4
-                                and all(k.strip() and len(k.strip()) <= 32 for k in a.keys)):
+    if a.kind == "key" and not _spec_keys_ok(a):
         return False
-    if a.kind == "scroll" and not (-1000 <= a.dx <= 1000 and -1000 <= a.dy <= 1000
-                                   and (a.dx or a.dy)):
+    if a.kind == "scroll" and not _spec_scroll_ok(a):
         return False
     if a.kind == "wait" and not (0 <= a.duration_ms <= 5000):
         return False
@@ -1248,13 +1366,24 @@ def _gguf_oracle(spec):
     return name, arch, ctx
 
 
-def hunt_gguf(rng, scale, seed):
+def _gguf_filler_value(rng, vt):
+    if vt == 8:
+        return rng.choice(["s", "hello", ""])
+    elif vt in (6, 12):
+        return rng.choice([0.5, -1.25, 3.0])
+    elif vt == 7:
+        return rng.choice([0, 1])
+    elif vt in (1, 3, 5, 11):
+        return rng.choice([-5, 0, 7])
+    return rng.choice([0, 1, 7, 65535])
+
+
+def _gguf_cases(rng, scale, seed):
     fixed_types = sorted(MD._FIXED_SIZES.keys())
     name_pool = ["", "m", "café-モデル", "x" * 159, "x" * 160, "x" * 161, "n" * 300]
     ctx_pool = [0, 1, -1, 512, 4096, 32768, 131072, 2 ** 32, 2 ** 64 - 1]
     ctx_keys = ["llama.context_length", "qwen3.context_length", "x.context_length"]
     cases: list = []
-
     for _ in range(_pick(scale, 800, 250)):
         spec = [("general.name", 8, rng.choice(name_pool)),
                 ("general.architecture", 8, rng.choice(name_pool[:4]))]
@@ -1265,31 +1394,20 @@ def hunt_gguf(rng, scale, seed):
                 spec.append((rng.choice(ctx_keys), 5, rng.choice([0, 1, 4096, -1, -8192])))
         for i in range(rng.randrange(0, 5)):
             vt = rng.choice(fixed_types + [8])
-            if vt == 8:
-                val = rng.choice(["s", "hello", ""])
-            elif vt in (6, 12):
-                val = rng.choice([0.5, -1.25, 3.0])
-            elif vt == 7:
-                val = rng.choice([0, 1])
-            elif vt in (1, 3, 5, 11):
-                val = rng.choice([-5, 0, 7])
-            else:
-                val = rng.choice([0, 1, 7, 65535])
-            spec.append((f"filler.{i}", vt, val))
+            spec.append((f"filler.{i}", vt, _gguf_filler_value(rng, vt)))
         if rng.random() < 0.4:
             spec.append(("filler.arr", 9, ("arr", 4, [1, 2, 3])))
         if rng.random() < 0.3:
             spec.append(("filler.arrs", 9, ("arr", 8, ["aa", "bb"])))
         perm = rng.randrange(0, 10 ** 6) if rng.random() < 0.5 else -1
         cases.append(("oracle", tuple(spec), perm))
-
     rich_specs = [
         (("general.name", 8, "prefix-model"), ("llama.context_length", 10, 8192),
          ("filler.arr", 9, ("arr", 4, [1, 2, 3]))),
         (("general.architecture", 8, "llama"), ("qwen3.context_length", 4, 4096),
          ("general.name", 8, "second-model-8b")),
     ]
-    blobs = [( _gguf_blob(spec), _gguf_oracle(spec)) for spec in rich_specs]
+    blobs = [(_gguf_blob(spec), _gguf_oracle(spec)) for spec in rich_specs]
     for idx, (blob, _want) in enumerate(blobs):
         for offset in range(len(blob) + 1):
             cases.append(("prefix", idx, offset))
@@ -1301,95 +1419,145 @@ def hunt_gguf(rng, scale, seed):
         cases.append(("kvcount", count))
     for vt in [13, 999, 2 ** 32 - 1]:
         cases.append(("badtype", vt))
+    return cases, blobs
 
-    def checker(case):
-        if not isinstance(case, tuple) or not case:
-            return None  # shrunk below case shape: not a product case
-        kind = case[0]
-        need = {"oracle": 3, "prefix": 3, "nest": 2, "garbage": 3, "kvcount": 2, "badtype": 2}
-        if kind not in need or len(case) < need[kind]:
-            return None
-        try:
-            if kind == "oracle":
-                _k, spec, perm = case
-                lst = list(spec)
-                if perm >= 0:
-                    random.Random(perm).shuffle(lst)
-                try:
-                    blob = _gguf_blob(lst)
-                except Exception:
-                    return None  # shrunk into a non-encodable spec: not a product case
-                r = MD.parse_gguf_bytes(blob)
-                if r is None:
-                    return "valid blob parsed as None"
-                want = _gguf_oracle(spec)
-                got = (r.name, r.architecture, r.context_tokens)
-                if got != want or not r.metadata_ok:
-                    return f"oracle mismatch got={got} ok={r.metadata_ok} want={want}"
-                return None
-            if kind == "prefix":
-                _k, idx, offset = case
-                blob, want = blobs[idx]
-                r = MD.parse_gguf_bytes(blob[:offset])
-                if r is None:
-                    return None
-                if len(r.name) > 160 or len(r.architecture) > 80 or r.context_tokens < 0:
-                    return f"field caps broken at prefix {offset}"
-                if r.metadata_ok and (r.name, r.architecture, r.context_tokens) != want:
-                    return f"prefix {offset}: metadata_ok but fields != full parse"
-                return None
-            if kind == "nest":
-                depth = case[1]
-                blob = b"GGUF" + struct.pack("<IQQ", 3, 0, 1)
-                blob += _enc_string("x") + struct.pack("<I", 9)
-                for _ in range(depth):
-                    blob += struct.pack("<IQ", 9, 1)
-                blob += struct.pack("<IQ", 0, 1) + b"\x07"
-                r = MD.parse_gguf_bytes(blob)
-                if r is None:
-                    return "nested blob parsed as None"
-                # blob depth D nests D+1 arrays; deepest parser call is D+1, cap is >32
-                if depth > 31 and r.metadata_ok:
-                    return f"depth {depth} nesting accepted as ok"
-                if depth <= 31 and not r.metadata_ok:
-                    return f"depth {depth} nesting wrongly rejected"
-                return None
-            if kind == "garbage":
-                _k, fake_seed, length = case
-                r = random.Random(fake_seed)
-                data = b"GGUF" + bytes(r.randrange(256) for _ in range(length))
-                got = MD.parse_gguf_bytes(data)
-                if got is not None and (got.context_tokens < 0 or len(got.name) > 160):
-                    return "garbage produced insane fields"
-                return None
-            if kind == "kvcount":
-                count = case[1]
-                spec = (("general.name", 8, "m"), ("llama.context_length", 10, 2048))
-                r = MD.parse_gguf_bytes(_gguf_blob(spec, kv_count=count))
-                if r is None:
-                    return "kvcount blob parsed as None"
-                if count > 2:
-                    return None if not r.metadata_ok else "huge kv_count claimed ok"
-                want = _gguf_oracle(spec[:count])
-                if r.metadata_ok and (r.name, r.architecture, r.context_tokens) != want:
-                    return "kvcount partial fields wrong"
-                return None
-            if kind == "badtype":
-                vt = case[1]
-                blob = _gguf_blob((("general.name", vt, 0),))
-                r = MD.parse_gguf_bytes(blob)
-                if r is None or r.metadata_ok:
-                    return f"bad vtype {vt} not fail-soft"
-                return None
-        except RecursionError:
-            return f"RecursionError escaped parser on {case[0]}"
-        except Exception as exc:
-            return f"parser raised {type(exc).__name__}: {exc} case={case[0]}"
+
+def _gguf_check_oracle(case, blobs):
+    _k, spec, perm = case
+    lst = list(spec)
+    if perm >= 0:
+        random.Random(perm).shuffle(lst)
+    try:
+        blob = _gguf_blob(lst)
+    except Exception:
+        return None  # shrunk into a non-encodable spec: not a product case
+    r = MD.parse_gguf_bytes(blob)
+    if r is None:
+        return "valid blob parsed as None"
+    want = _gguf_oracle(spec)
+    got = (r.name, r.architecture, r.context_tokens)
+    if got != want or not r.metadata_ok:
+        return f"oracle mismatch got={got} ok={r.metadata_ok} want={want}"
+    return None
+
+
+def _gguf_check_prefix(case, blobs):
+    _k, idx, offset = case
+    blob, want = blobs[idx]
+    r = MD.parse_gguf_bytes(blob[:offset])
+    if r is None:
         return None
+    if len(r.name) > 160 or len(r.architecture) > 80 or r.context_tokens < 0:
+        return f"field caps broken at prefix {offset}"
+    if r.metadata_ok and (r.name, r.architecture, r.context_tokens) != want:
+        return f"prefix {offset}: metadata_ok but fields != full parse"
+    return None
 
-    return run_cases("gguf", cases, checker,
+
+def _gguf_check_nest(case, blobs):
+    depth = case[1]
+    blob = b"GGUF" + struct.pack("<IQQ", 3, 0, 1)
+    blob += _enc_string("x") + struct.pack("<I", 9)
+    for _ in range(depth):
+        blob += struct.pack("<IQ", 9, 1)
+    blob += struct.pack("<IQ", 0, 1) + b"\x07"
+    r = MD.parse_gguf_bytes(blob)
+    if r is None:
+        return "nested blob parsed as None"
+    # blob depth D nests D+1 arrays; deepest parser call is D+1, cap is >32
+    if depth > 31 and r.metadata_ok:
+        return f"depth {depth} nesting accepted as ok"
+    if depth <= 31 and not r.metadata_ok:
+        return f"depth {depth} nesting wrongly rejected"
+    return None
+
+
+def _gguf_check_garbage(case, blobs):
+    _k, fake_seed, length = case
+    r = random.Random(fake_seed)
+    data = b"GGUF" + bytes(r.randrange(256) for _ in range(length))
+    got = MD.parse_gguf_bytes(data)
+    if got is not None and (got.context_tokens < 0 or len(got.name) > 160):
+        return "garbage produced insane fields"
+    return None
+
+
+def _gguf_check_kvcount(case, blobs):
+    count = case[1]
+    spec = (("general.name", 8, "m"), ("llama.context_length", 10, 2048))
+    r = MD.parse_gguf_bytes(_gguf_blob(spec, kv_count=count))
+    if r is None:
+        return "kvcount blob parsed as None"
+    if count > 2:
+        return None if not r.metadata_ok else "huge kv_count claimed ok"
+    want = _gguf_oracle(spec[:count])
+    if r.metadata_ok and (r.name, r.architecture, r.context_tokens) != want:
+        return "kvcount partial fields wrong"
+    return None
+
+
+def _gguf_check_badtype(case, blobs):
+    vt = case[1]
+    blob = _gguf_blob((("general.name", vt, 0),))
+    r = MD.parse_gguf_bytes(blob)
+    if r is None or r.metadata_ok:
+        return f"bad vtype {vt} not fail-soft"
+    return None
+
+
+_GGUF_NEED = {"oracle": 3, "prefix": 3, "nest": 2, "garbage": 3, "kvcount": 2, "badtype": 2}
+_GGUF_CHECKERS = {"oracle": _gguf_check_oracle, "prefix": _gguf_check_prefix,
+                  "nest": _gguf_check_nest, "garbage": _gguf_check_garbage,
+                  "kvcount": _gguf_check_kvcount, "badtype": _gguf_check_badtype}
+
+
+def _gguf_violation(case, blobs):
+    if not isinstance(case, tuple) or not case:
+        return None  # shrunk below case shape: not a product case
+    fn = _GGUF_CHECKERS.get(case[0])
+    if fn is None or len(case) < _GGUF_NEED[case[0]]:
+        return None
+    try:
+        return fn(case, blobs)
+    except RecursionError:
+        return f"RecursionError escaped parser on {case[0]}"
+    except Exception as exc:
+        return f"parser raised {type(exc).__name__}: {exc} case={case[0]}"
+
+
+def hunt_gguf(rng, scale, seed):
+    cases, blobs = _gguf_cases(rng, scale, seed)
+    return run_cases("gguf", cases, lambda case: _gguf_violation(case, blobs),
                      {"prefixes": "every offset of 2 rich blobs",
                       "nest_depths": "boundary around mined cap 32"})
+
+
+def _classify_size_params(size):
+    gb = size / (1024 ** 3)
+    return 2.0 if gb <= 2.2 else 4.0 if gb <= 5.5 else 7.0 if gb <= 9.0 else 14.0 if gb <= 16 else 32.0
+
+
+def _classify_violation(case):
+    p, suffix, size, upper = case
+    base = f"model-{p!r}b" if p is not None else "modelplain"
+    name = (base + suffix)
+    if upper:
+        name = name.upper()
+    params, vision, code, tier = MD.classify(name, size)
+    want_params = float(p) if p is not None else (_classify_size_params(size) if size > 0 else 0.0)
+    if params != want_params:
+        return f"params {params} != oracle {want_params} name={name} size={size}"
+    want_vision = "vl" in suffix
+    if vision != want_vision:
+        return f"vision {vision} != {want_vision} name={name}"
+    if code != ("coder" in suffix):
+        return f"code mismatch name={name}"
+    want_tier = "vision" if want_vision else (
+        "fast" if want_params and want_params <= 3.5 else
+        "heavy" if want_params > 14.0 else "smart")
+    if tier != want_tier:
+        return f"tier {tier} != {want_tier} name={name} params={params}"
+    return None
 
 
 def hunt_classify(rng, scale, seed):
@@ -1401,34 +1569,7 @@ def hunt_classify(rng, scale, seed):
         [int(g * 1024 ** 3) + d for g in (2.2, 5.5, 9.0, 16.0) for d in (-1, 1)]
     dims = [planted, suffixes, sizes, [0, 1]]
     rows, covered, total, t_used = cover(dims, rng)
-
-    def size_params(size):
-        gb = size / (1024 ** 3)
-        return 2.0 if gb <= 2.2 else 4.0 if gb <= 5.5 else 7.0 if gb <= 9.0 else 14.0 if gb <= 16 else 32.0
-
-    def checker(case):
-        p, suffix, size, upper = case
-        base = f"model-{p!r}b" if p is not None else "modelplain"
-        name = (base + suffix)
-        if upper:
-            name = name.upper()
-        params, vision, code, tier = MD.classify(name, size)
-        want_params = float(p) if p is not None else (size_params(size) if size > 0 else 0.0)
-        if params != want_params:
-            return f"params {params} != oracle {want_params} name={name} size={size}"
-        want_vision = "vl" in suffix
-        if vision != want_vision:
-            return f"vision {vision} != {want_vision} name={name}"
-        if code != ("coder" in suffix):
-            return f"code mismatch name={name}"
-        want_tier = "vision" if want_vision else (
-            "fast" if want_params and want_params <= 3.5 else
-            "heavy" if want_params > 14.0 else "smart")
-        if tier != want_tier:
-            return f"tier {tier} != {want_tier} name={name} params={params}"
-        return None
-
-    result = run_cases("classify", rows, checker, {"pairwise": f"t={t_used} {covered}/{total}"})
+    result = run_cases("classify", rows, _classify_violation, {"pairwise": f"t={t_used} {covered}/{total}"})
     # monotone size sweep for number-free names
     prev = -1.0
     for size in sorted(set(sizes)):
@@ -1449,6 +1590,86 @@ def _model(**kw):
     return MD.LocalModel(**base)
 
 
+def _selection_justified(header_ok, vision, code, need_v, need_c, cap, size):
+    return (not header_ok or (need_v and not vision) or (need_c and not code)
+            or (cap > 0 and size and size / (1024 ** 3) > cap))
+
+
+def _selection_selected_violation(m, req, sm, ctx, min_ctx, size, vision, code,
+                                  header_ok, need_v, need_c, cap):
+    if not header_ok:
+        return "corrupt model selected"
+    if need_v and not vision:
+        return "vision need ignored"
+    if need_c and not code:
+        return "code need ignored"
+    if cap > 0 and size and size / (1024 ** 3) > cap:
+        return "size cap violated (exact bytes)"
+    if min_ctx > 0:
+        sibling = MD.select_models([dataclasses.replace(m, context_tokens=min_ctx)],
+                                   req)[0].score
+        if ctx == 0 and not (sm.score < sibling):
+            return "unknown context not penalised vs meeting minimum"
+    return None
+
+
+def _selection_violation(case):
+    ctx, min_ctx, size, vision, code, header_ok, running, need_v, need_c, cap = case
+    m = _model(context_tokens=ctx, size_bytes=size, has_vision=vision,
+               has_code=code, header_ok=header_ok, running=running)
+    req = MD.Requirements(min_context_tokens=min_ctx, need_vision=need_v,
+                          need_code=need_c, max_size_gb=cap)
+    sel = MD.select_models([m], req)
+    if not sel:
+        # exclusion must be justified by a hard filter
+        justified = _selection_justified(header_ok, vision, code, need_v, need_c, cap, size)
+        return None if justified else "model excluded without a hard-filter reason"
+    return _selection_selected_violation(
+        m, req, sel[0], ctx, min_ctx, size, vision, code, header_ok, need_v, need_c, cap)
+
+
+def _selection_perm_violation(crng):
+    models = [_model(name=f"m-{i}", provider_id=crng.choice(["a", "b"]),
+                     context_tokens=crng.choice([0, 4096, 32768]),
+                     size_bytes=crng.choice([0, 10 ** 9]),
+                     has_vision=crng.random() < 0.5, header_ok=True)
+              for i in range(crng.randrange(1, 9))]
+    req = MD.Requirements(min_context_tokens=crng.choice([0, 8192]))
+    out1 = MD.select_models(models, req)
+    keys = [(-s.score, s.model.provider_id, s.model.name) for s in out1]
+    if keys != sorted(keys):
+        return "selection output not sorted by (-score, provider, name)"
+    shuffled = list(models)
+    crng.shuffle(shuffled)
+    out2 = MD.select_models(shuffled, req)
+    if [s.model.model_id for s in out1] != [s.model.model_id for s in out2]:
+        return "selection not permutation-invariant"
+    return None
+
+
+def _selection_ctxchain_violation(crng):
+    base = _model(has_vision=crng.random() < 0.5, running=crng.random() < 0.5,
+                  size_bytes=crng.choice([0, 2 * 10 ** 9]))
+    min_ctx = crng.choice([0, 4096])
+    scores = []
+    for ctx in [0, 1, 2048, 4095, 4096, 8192, 32768, 131072]:
+        sel = MD.select_models([dataclasses.replace(base, context_tokens=ctx)],
+                               MD.Requirements(min_context_tokens=min_ctx))
+        scores.append(sel[0].score if sel else None)
+    present = [s for s in scores if s is not None]
+    if present != sorted(present):
+        return f"score non-monotone in context: {scores}"
+    return None
+
+
+def _selection_chain_violation(case, seed):
+    kind, idx = case
+    crng = random.Random(seed * 7919 + idx * 131 + (0 if kind == "perm" else 17))
+    if kind == "perm":
+        return _selection_perm_violation(crng)
+    return _selection_ctxchain_violation(crng)
+
+
 def hunt_selection(rng, scale, seed):
     dims = [
         [0, 1, 2047, 2048, 4095, 4096, 8192, 131072],          # context
@@ -1459,187 +1680,157 @@ def hunt_selection(rng, scale, seed):
         [0.0, 1.0, 4.0],                                       # max_size_gb
     ]
     rows, covered, total, t_used = cover(dims, rng)
-
-    def checker(case):
-        ctx, min_ctx, size, vision, code, header_ok, running, need_v, need_c, cap = case
-        m = _model(context_tokens=ctx, size_bytes=size, has_vision=vision,
-                   has_code=code, header_ok=header_ok, running=running)
-        req = MD.Requirements(min_context_tokens=min_ctx, need_vision=need_v,
-                              need_code=need_c, max_size_gb=cap)
-        sel = MD.select_models([m], req)
-        if not sel:
-            # exclusion must be justified by a hard filter
-            justified = (not header_ok or (need_v and not vision) or (need_c and not code)
-                         or (cap > 0 and size and size / (1024 ** 3) > cap))
-            return None if justified else "model excluded without a hard-filter reason"
-        sm = sel[0]
-        if not header_ok:
-            return "corrupt model selected"
-        if need_v and not vision:
-            return "vision need ignored"
-        if need_c and not code:
-            return "code need ignored"
-        if cap > 0 and size and size / (1024 ** 3) > cap:
-            return "size cap violated (exact bytes)"
-        if min_ctx > 0:
-            sibling = MD.select_models([dataclasses.replace(m, context_tokens=min_ctx)],
-                                       req)[0].score
-            if ctx == 0 and not (sm.score < sibling):
-                return "unknown context not penalised vs meeting minimum"
-        return None
-
-    result = run_cases("selection", rows, checker,
+    result = run_cases("selection", rows, _selection_violation,
                        {"pairwise": f"t={t_used} {covered}/{total}", "rows": len(rows)})
     # sorting + permutation + score-monotonicity chains
     chain_cases = [("perm", i) for i in range(_pick(scale, 200, 60))] + \
                   [("ctxchain", i) for i in range(_pick(scale, 120, 40))]
-
-    def chain_checker(case):
-        kind, idx = case
-        crng = random.Random(seed * 7919 + idx * 131 + (0 if kind == "perm" else 17))
-        if kind == "perm":
-            models = [_model(name=f"m-{i}", provider_id=crng.choice(["a", "b"]),
-                             context_tokens=crng.choice([0, 4096, 32768]),
-                             size_bytes=crng.choice([0, 10 ** 9]),
-                             has_vision=crng.random() < 0.5, header_ok=True)
-                      for i in range(crng.randrange(1, 9))]
-            req = MD.Requirements(min_context_tokens=crng.choice([0, 8192]))
-            out1 = MD.select_models(models, req)
-            keys = [(-s.score, s.model.provider_id, s.model.name) for s in out1]
-            if keys != sorted(keys):
-                return "selection output not sorted by (-score, provider, name)"
-            shuffled = list(models)
-            crng.shuffle(shuffled)
-            out2 = MD.select_models(shuffled, req)
-            if [s.model.model_id for s in out1] != [s.model.model_id for s in out2]:
-                return "selection not permutation-invariant"
-            return None
-        base = _model(has_vision=crng.random() < 0.5, running=crng.random() < 0.5,
-                      size_bytes=crng.choice([0, 2 * 10 ** 9]))
-        min_ctx = crng.choice([0, 4096])
-        scores = []
-        for ctx in [0, 1, 2048, 4095, 4096, 8192, 32768, 131072]:
-            sel = MD.select_models([dataclasses.replace(base, context_tokens=ctx)],
-                                   MD.Requirements(min_context_tokens=min_ctx))
-            scores.append(sel[0].score if sel else None)
-        present = [s for s in scores if s is not None]
-        if present != sorted(present):
-            return f"score non-monotone in context: {scores}"
-        return None
-
-    sub = run_cases("selection-chains", chain_cases, chain_checker)
+    sub = run_cases("selection-chains", chain_cases,
+                    lambda case: _selection_chain_violation(case, seed))
     result.cases += sub.cases
     result.violations += sub.violations
     result.examples += sub.examples
     return result
 
 
+def _merge_group_violation(crng):
+    groups = []
+    for _ in range(crng.randrange(1, 4)):
+        group = []
+        for _ in range(crng.randrange(0, 8)):
+            group.append(_model(
+                name=crng.choice(["a-8b", "b-2b", "c-7b"]),
+                provider_id=crng.choice(["ollama", "lmstudio"]),
+                running=crng.random() < 0.5, size_bytes=crng.randrange(1, 10 ** 6)))
+        groups.append(group)
+    merged = MD.merge_models(*groups)
+    keys = [(m.provider_id, m.name) for m in merged]
+    if len(keys) != len(set(keys)):
+        return "merge produced duplicate keys"
+    flat = [m for g in groups for m in g]
+    expect = []
+    for m in flat:
+        if (m.provider_id, m.name) not in expect:
+            expect.append((m.provider_id, m.name))
+    if keys != expect:
+        return "merge order is not first-seen"
+    for m in merged:
+        same = [x for x in flat if (x.provider_id, x.name) == (m.provider_id, m.name)]
+        if m.running != any(x.running for x in same):
+            return "merge lost the running entry"
+    return None
+
+
+def _verify_violation(idx):
+    # verify: header_ok x reply class x runner class, generated
+    header_ok = idx % 2 == 0
+    reply = ["OK", "", "   ", None, "0"][idx % 5]
+    calls = []
+
+    def runner(model, prompt, _r=reply):
+        calls.append(1)
+        return _r
+
+    m = _model(header_ok=header_ok)
+    r = MD.verify_model_load(m, runner)
+    if not header_ok:
+        if calls:
+            return "runner called for corrupt model"
+        return None if not r.ok else "corrupt model verified ok"
+    want = bool(reply and str(reply).strip())
+    return None if r.ok == want else f"verify reply={reply!r} ok={r.ok} want={want}"
+
+
+def _merge_verify_violation(case, seed):
+    kind, idx = case
+    if kind == "merge":
+        crng = random.Random(seed * 104729 + idx)
+        return _merge_group_violation(crng)
+    return _verify_violation(idx)
+
+
 def hunt_merge_verify(rng, scale, seed):
     cases = [("merge", i) for i in range(_pick(scale, 500, 150))] + \
             [("verify", i) for i in range(40)]
+    return run_cases("merge-verify", cases,
+                     lambda case: _merge_verify_violation(case, seed),
+                     {"fuzz": "seeded groups + reply table"})
 
-    def checker(case):
-        kind, idx = case
-        crng = random.Random(seed * 104729 + idx)
-        if kind == "merge":
-            groups = []
-            for _ in range(crng.randrange(1, 4)):
-                group = []
-                for _ in range(crng.randrange(0, 8)):
-                    group.append(_model(
-                        name=crng.choice(["a-8b", "b-2b", "c-7b"]),
-                        provider_id=crng.choice(["ollama", "lmstudio"]),
-                        running=crng.random() < 0.5, size_bytes=crng.randrange(1, 10 ** 6)))
-                groups.append(group)
-            merged = MD.merge_models(*groups)
-            keys = [(m.provider_id, m.name) for m in merged]
-            if len(keys) != len(set(keys)):
-                return "merge produced duplicate keys"
-            flat = [m for g in groups for m in g]
-            expect = []
-            for m in flat:
-                if (m.provider_id, m.name) not in expect:
-                    expect.append((m.provider_id, m.name))
-            if keys != expect:
-                return "merge order is not first-seen"
-            for m in merged:
-                same = [x for x in flat if (x.provider_id, x.name) == (m.provider_id, m.name)]
-                if m.running != any(x.running for x in same):
-                    return "merge lost the running entry"
-            return None
-        # verify: header_ok x reply class x runner class, generated
-        header_ok = idx % 2 == 0
-        reply = ["OK", "", "   ", None, "0"][idx % 5]
-        calls = []
-        def runner(model, prompt, _r=reply):
-            calls.append(1)
-            return _r
-        m = _model(header_ok=header_ok)
-        r = MD.verify_model_load(m, runner)
-        if not header_ok:
-            if calls:
-                return "runner called for corrupt model"
-            return None if not r.ok else "corrupt model verified ok"
-        want = bool(reply and str(reply).strip())
-        return None if r.ok == want else f"verify reply={reply!r} ok={r.ok} want={want}"
 
-    return run_cases("merge-verify", cases, checker, {"fuzz": "seeded groups + reply table"})
+def _scan_blob(name):
+    return _gguf_blob([("general.name", 8, name),
+                       ("llama.context_length", 10, 4096)])
+
+
+def _scan_tree(tmp, with_link):
+    root = Path(tmp) / "r"
+    (root / "a" / "b").mkdir(parents=True)
+    (root / ".git").mkdir()
+    home = Path(tmp) / "home"
+    home.mkdir()
+    (root / "top-8b.gguf").write_bytes(_scan_blob("top-8b"))
+    (root / "a" / "mid-8b.gguf").write_bytes(_scan_blob("mid-8b"))
+    (root / "a" / "b" / "deep-8b.gguf").write_bytes(_scan_blob("deep-8b"))
+    (root / ".git" / "hid-8b.gguf").write_bytes(_scan_blob("hid-8b"))
+    if with_link:
+        (root / "a" / "link-8b.gguf").symlink_to(root / "a" / "mid-8b.gguf")
+    return root, home
+
+
+def _scan_caps_violation(res, max_files, max_models):
+    if len(res.models) > max_models:
+        return f"models {len(res.models)} > cap {max_models}"
+    if res.scanned_files > max_files:
+        return f"scanned {res.scanned_files} > cap {max_files}"
+    if res.truncated and res.scanned_files < max_files and len(res.models) < max_models:
+        return "truncated dishonestly (no cap binding)"
+    return None
+
+
+def _scan_names_violation(res, max_depth, max_files, max_models):
+    names = {m.name for m in res.models}
+    if "hid-8b" in names:
+        return "model inside .git was scanned"
+    if "link-8b" in names:
+        return "symlinked model file was scanned"
+    generous = max_files >= 100000 and max_models >= 100
+    if generous:
+        if "top-8b" not in names:
+            return "top-level model missed with generous caps"
+        if max_depth >= 1 and "mid-8b" not in names:
+            return "mid model missed at depth>=1"
+        if max_depth >= 2 and "deep-8b" not in names:
+            return "deep model missed at depth>=2"
+        if max_depth == 0 and "mid-8b" in names:
+            return "depth cap ignored"
+    return None
+
+
+def _scan_violation(case):
+    max_depth, max_files, max_models, with_link = case
+    with tempfile.TemporaryDirectory() as tmp:
+        root, home = _scan_tree(tmp, with_link)
+        res = MD.scan_disk_models(extra_roots=[root], home=home, max_depth=max_depth,
+                                  max_files=max_files, max_models=max_models)
+        detail = _scan_caps_violation(res, max_files, max_models)
+        if detail is not None:
+            return detail
+        detail = _scan_names_violation(res, max_depth, max_files, max_models)
+        if detail is not None:
+            return detail
+        res2 = MD.scan_disk_models(extra_roots=[root], home=home, max_depth=max_depth,
+                                   max_files=max_files, max_models=max_models)
+        sig1 = [(m.provider_id, m.name, m.context_tokens, m.header_ok) for m in res.models]
+        sig2 = [(m.provider_id, m.name, m.context_tokens, m.header_ok) for m in res2.models]
+        if sig1 != sig2:
+            return "scan not deterministic"
+        return None
 
 
 def hunt_scan(rng, scale, seed):
     dims = [[0, 1, 2, 8], [0, 1, 3, 10, 100000], [0, 1, 2, 100], [0, 1]]
     cases = cartesian(dims, cap=100000) or []
-
-    def blob(name):
-        return _gguf_blob([("general.name", 8, name),
-                           ("llama.context_length", 10, 4096)])
-
-    def checker(case):
-        max_depth, max_files, max_models, with_link = case
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp) / "r"
-            (root / "a" / "b").mkdir(parents=True)
-            (root / ".git").mkdir()
-            home = Path(tmp) / "home"
-            home.mkdir()
-            (root / "top-8b.gguf").write_bytes(blob("top-8b"))
-            (root / "a" / "mid-8b.gguf").write_bytes(blob("mid-8b"))
-            (root / "a" / "b" / "deep-8b.gguf").write_bytes(blob("deep-8b"))
-            (root / ".git" / "hid-8b.gguf").write_bytes(blob("hid-8b"))
-            if with_link:
-                (root / "a" / "link-8b.gguf").symlink_to(root / "a" / "mid-8b.gguf")
-            res = MD.scan_disk_models(extra_roots=[root], home=home, max_depth=max_depth,
-                                      max_files=max_files, max_models=max_models)
-            if len(res.models) > max_models:
-                return f"models {len(res.models)} > cap {max_models}"
-            if res.scanned_files > max_files:
-                return f"scanned {res.scanned_files} > cap {max_files}"
-            if res.truncated and res.scanned_files < max_files and len(res.models) < max_models:
-                return "truncated dishonestly (no cap binding)"
-            names = {m.name for m in res.models}
-            if "hid-8b" in names:
-                return "model inside .git was scanned"
-            if "link-8b" in names:
-                return "symlinked model file was scanned"
-            generous = max_files >= 100000 and max_models >= 100
-            if generous:
-                if "top-8b" not in names:
-                    return "top-level model missed with generous caps"
-                if max_depth >= 1 and "mid-8b" not in names:
-                    return "mid model missed at depth>=1"
-                if max_depth >= 2 and "deep-8b" not in names:
-                    return "deep model missed at depth>=2"
-                if max_depth == 0 and "mid-8b" in names:
-                    return "depth cap ignored"
-            res2 = MD.scan_disk_models(extra_roots=[root], home=home, max_depth=max_depth,
-                                       max_files=max_files, max_models=max_models)
-            sig1 = [(m.provider_id, m.name, m.context_tokens, m.header_ok) for m in res.models]
-            sig2 = [(m.provider_id, m.name, m.context_tokens, m.header_ok) for m in res2.models]
-            if sig1 != sig2:
-                return "scan not deterministic"
-            return None
-
-    return run_cases("scan", cases, checker, {"grid": f"{len(cases)} cap/depth/symlink combinations"})
+    return run_cases("scan", cases, _scan_violation, {"grid": f"{len(cases)} cap/depth/symlink combinations"})
 
 
 def _garbage(rng, depth=0):
@@ -1667,9 +1858,7 @@ def _loopback_conjuncts_hold(url) -> bool:
         return False
 
 
-def hunt_parsers(rng, scale, seed):
-    result = HuntResult(name="parsers")
-
+def _parsers_garbage(seed, scale):
     def garbage_checker(fake_seed):
         grng = random.Random(fake_seed)
         data = _garbage(grng)
@@ -1691,15 +1880,30 @@ def hunt_parsers(rng, scale, seed):
                     return "parser model not marked running"
         return None
 
-    sub = run_cases("parsers-garbage",
-                    [seed * 100003 + i for i in range(_pick(scale, 3000, 900))],
-                    garbage_checker)
-    result.cases += sub.cases
-    result.violations += sub.violations
-    result.examples += sub.examples[:1]
+    return run_cases("parsers-garbage",
+                     [seed * 100003 + i for i in range(_pick(scale, 3000, 900))],
+                     garbage_checker)
 
-    # context-hint oracle: first positive numeric (non-bool, finite int) by key order
-    hint_keys = ("max_context_length", "context_length", "max_model_len", "context_tokens")
+
+_HINT_KEYS = ("max_context_length", "context_length", "max_model_len", "context_tokens")
+
+
+def _context_hint_oracle(item):
+    # first positive numeric (non-bool, finite int) by key order
+    for k in _HINT_KEYS:
+        v = item.get(k)
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            continue
+        try:
+            iv = int(v)
+        except (OverflowError, ValueError):
+            continue
+        if iv > 0:
+            return iv
+    return 0
+
+
+def _parsers_hint(seed, scale):
     value_pool = [0, 1, -1, 8192, 2 ** 31, float("inf"), float("nan"), 0.5, 8192.9,
                   True, False, "8192", None, -0.5]
     hint_cases = []
@@ -1708,21 +1912,8 @@ def hunt_parsers(rng, scale, seed):
     crng = random.Random(seed ^ 0x1117)
     for _ in range(_pick(scale, 1500, 500)):
         n = crng.randrange(0, 5)
-        hint_cases.append(tuple((crng.choice(hint_keys), crng.choice(value_pool))
+        hint_cases.append(tuple((crng.choice(_HINT_KEYS), crng.choice(value_pool))
                                 for _ in range(n)))
-
-    def hint_oracle(item):
-        for k in hint_keys:
-            v = item.get(k)
-            if isinstance(v, bool) or not isinstance(v, (int, float)):
-                continue
-            try:
-                iv = int(v)
-            except (OverflowError, ValueError):
-                continue
-            if iv > 0:
-                return iv
-        return 0
 
     def hint_checker(case):
         item = dict(case)
@@ -1730,14 +1921,13 @@ def hunt_parsers(rng, scale, seed):
             got = MD._context_hint(item)
         except Exception as exc:
             return f"_context_hint raised {type(exc).__name__}: {exc} item={item!r}"
-        want = hint_oracle(item)
+        want = _context_hint_oracle(item)
         return None if got == want else f"hint {got} != oracle {want} item={item!r}"
 
-    sub = run_cases("context-hint", hint_cases, hint_checker)
-    result.cases += sub.cases
-    result.violations += sub.violations
-    result.examples += sub.examples[:1]
+    return run_cases("context-hint", hint_cases, hint_checker)
 
+
+def _parsers_loopback(rng, scale, seed):
     # loopback component space (pairwise) + probe behaviour
     dims = [
         ["http", "https", "HTTP", ""],
@@ -1769,11 +1959,23 @@ def hunt_parsers(rng, scale, seed):
 
     sub = run_cases("loopback", rows, loopback_checker,
                     {"pairwise": f"t={t_used} {covered}/{total}"})
+    return sub, f"t={t_used} {covered}/{total}"
+
+
+def _merge_sub(result, sub):
     result.cases += sub.cases
     result.violations += sub.violations
     result.examples += sub.examples[:1]
+
+
+def hunt_parsers(rng, scale, seed):
+    result = HuntResult(name="parsers")
+    _merge_sub(result, _parsers_garbage(seed, scale))
+    _merge_sub(result, _parsers_hint(seed, scale))
+    sub, loopback_cov = _parsers_loopback(rng, scale, seed)
+    _merge_sub(result, sub)
     result.coverage = {"garbage_fuzz": str(_pick(scale, 3000, 900)),
-                       "loopback_pairs": f"t={t_used} {covered}/{total}"}
+                       "loopback_pairs": loopback_cov}
     return result
 
 
@@ -1999,10 +2201,7 @@ def _is_const_target(node):
             and not isinstance(node.value, bool) and node.value in _PARSE_BOUNDS)
 
 
-def _ast_mutants(module, func_names, kinds):
-    """Yield (desc, module_namespace, modname) for each single-site mutant."""
-    src_path = Path(module.__file__)
-    base_tree = ast.parse(src_path.read_text(encoding="utf-8"))
+def _mutant_targets(base_tree, func_names, kinds):
     targets = []
     ordinals = {"cmp": 0, "const": 0}
     for node, func in _walk_funcs(base_tree):
@@ -2015,42 +2214,71 @@ def _ast_mutants(module, func_names, kinds):
         elif "const" in kinds and _is_const_target(node):
             targets.append(("const", func, node.lineno, str(node.value), ordinals["const"]))
             ordinals["const"] += 1
+    return targets
+
+
+def _apply_mutant(tree, kind, func, ordinal, delta):
+    counts = {"cmp": 0, "const": 0}
+    for node2, func2 in _walk_funcs(tree):
+        if func2 != func:
+            continue
+        if kind == "cmp" and _is_cmp_target(node2):
+            if counts["cmp"] == ordinal:
+                node2.ops[0] = _CMP_FLIPS[type(node2.ops[0])]()
+                break
+            counts["cmp"] += 1
+        elif kind == "const" and _is_const_target(node2):
+            if counts["const"] == ordinal:
+                node2.value = node2.value + delta
+                break
+            counts["const"] += 1
+
+
+def _mutant_desc(module, kind, func, lineno, detail, delta):
+    if kind == "cmp":
+        return (f"{module.__name__}:{func} L{lineno} "
+                f"{detail}->{_CMP_FLIPS[getattr(ast, detail)].__name__}")
+    return f"{module.__name__}:{func} L{lineno} const {detail}{delta:+d}"
+
+
+def _load_mutant_module(tree, modname, path):
+    """Write the mutant tree to a temp file and import it as a module.
+
+    Loading through the import system (instead of exec'ing a compiled
+    string) keeps each mutant a real module whose __file__ a traceback
+    can point at."""
+    ast.fix_missing_locations(tree)
+    path.write_text(ast.unparse(tree), encoding="utf-8")
+    spec = importlib.util.spec_from_file_location(modname, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[modname] = mod
+    try:
+        spec.loader.exec_module(mod)
+    except Exception:
+        sys.modules.pop(modname, None)
+        return None
+    return mod
+
+
+def _ast_mutants(module, func_names, kinds):
+    """Yield (desc, module_namespace, modname) for each single-site mutant."""
+    src_path = Path(module.__file__)
+    base_tree = ast.parse(src_path.read_text(encoding="utf-8"))
+    targets = _mutant_targets(base_tree, func_names, kinds)
     counter = 0
-    for kind, func, lineno, detail, ordinal in targets:
-        deltas = (1, -1) if kind == "const" else (0,)
-        for delta in deltas:
-            counter += 1
-            tree = copy.deepcopy(base_tree)
-            counts = {"cmp": 0, "const": 0}
-            for node2, func2 in _walk_funcs(tree):
-                if func2 != func:
+    with tempfile.TemporaryDirectory() as td:
+        for kind, func, lineno, detail, ordinal in targets:
+            deltas = (1, -1) if kind == "const" else (0,)
+            for delta in deltas:
+                counter += 1
+                tree = copy.deepcopy(base_tree)
+                _apply_mutant(tree, kind, func, ordinal, delta)
+                desc = _mutant_desc(module, kind, func, lineno, detail, delta)
+                modname = f"__mh_mutant_{counter}"
+                mod = _load_mutant_module(tree, modname, Path(td) / f"{modname}.py")
+                if mod is None:
                     continue
-                if kind == "cmp" and _is_cmp_target(node2):
-                    if counts["cmp"] == ordinal:
-                        node2.ops[0] = _CMP_FLIPS[type(node2.ops[0])]()
-                        break
-                    counts["cmp"] += 1
-                elif kind == "const" and _is_const_target(node2):
-                    if counts["const"] == ordinal:
-                        node2.value = node2.value + delta
-                        break
-                    counts["const"] += 1
-            if kind == "cmp":
-                desc = (f"{module.__name__}:{func} L{lineno} "
-                        f"{detail}->{_CMP_FLIPS[getattr(ast, detail)].__name__}")
-            else:
-                desc = f"{module.__name__}:{func} L{lineno} const {detail}{delta:+d}"
-            modname = f"__mh_mutant_{counter}"
-            ast.fix_missing_locations(tree)
-            mod = types.ModuleType(modname)
-            mod.__file__ = str(src_path)
-            sys.modules[modname] = mod
-            try:
-                exec(compile(tree, str(src_path), "exec"), mod.__dict__)
-            except Exception:
-                sys.modules.pop(modname, None)
-                continue
-            yield desc, mod, modname
+                yield desc, mod, modname
 
 
 def _eval_inputs():
@@ -2171,7 +2399,7 @@ def run_mutation_score() -> dict:
 # CLI
 # ===========================================================================
 
-def main(argv=None) -> int:
+def _parse_args(argv):
     parser = argparse.ArgumentParser(description="Mathematical bug hunter for ultron_workers")
     parser.add_argument("--scale", choices=["quick", "full"], default="full")
     parser.add_argument("--seed", type=int, default=DEFAULT_SEED)
@@ -2189,30 +2417,20 @@ def main(argv=None) -> int:
     parser.add_argument("--no-mutation", action="store_true",
                         help="skip AST mutation scoring in the self-test")
     parser.add_argument("--json", type=str, default="")
-    args = parser.parse_args(argv)
+    return parser.parse_args(argv)
 
-    global TWAY
-    TWAY = args.t_way
 
-    print(f"MATH BUG HUNTER  seed={args.seed} scale={args.scale} t-way={TWAY}")
-    mined_total = sum(len(v) for v in MINED.values())
-    print("constants mined from AST: " +
-          ", ".join(f"{k}={len(v)}" for k, v in sorted(MINED.items())) +
-          f"  (total {mined_total}; domains use c-1/c/c+1 around each)")
-    engine_desc = f"rust core ({_RUST_BIN})" if _RUST_BIN else "python fallback (no rust binary found)"
-    print(f"engine: {engine_desc}")
-    print("-" * 100)
-
+def _select_hunts(args):
     filters = [f.strip() for f in args.hunts.split(",") if f.strip()]
     selftest_token = "selftest" in filters
     hunt_filters = [f for f in filters if f != "selftest"]
     selected = [(n, f) for n, f in HUNTS
                 if (hunt_filters and any(x in n for x in hunt_filters))
                 or (not filters)]
-    if hunt_filters and not selected:
-        print(f"error: no hunts match filter {hunt_filters}", file=sys.stderr)
-        return 2
+    return selected, hunt_filters, selftest_token
 
+
+def _run_selected(selected, args, tracer):
     def _run_hunts():
         out = []
         for name, fn in selected:
@@ -2223,16 +2441,13 @@ def main(argv=None) -> int:
             out.append(res)
         return out
 
-    started = time.time()
-    tracer = None if args.no_coverage else _LineTracer(
-        [MD.__file__, CM.__file__, EM.__file__, CU.__file__])
     if tracer is not None:
         with tracer:
-            results = _run_hunts()
-    else:
-        results = _run_hunts()
+            return _run_hunts()
+    return _run_hunts()
 
-    vacuous = []
+
+def _print_hunt_results(results, vacuous):
     for res in results:
         is_vacuous = res.cases == 0
         if is_vacuous:
@@ -2247,15 +2462,17 @@ def main(argv=None) -> int:
             print(f"       counterexample: {repr(case)[:220]}")
             print(f"                     -> {detail[:220]}")
 
-    coverage_report = _coverage_report(tracer) if tracer is not None else {}
+
+def _print_coverage(coverage_report):
     if coverage_report:
         print("-" * 100)
         print("subject line coverage during hunts (measurement only):")
         for mod_name, stats in coverage_report.items():
             print(f"  {mod_name:<18} {stats['hit']}/{stats['executable']} lines ({stats['pct']}%)")
 
-    total_cases = sum(r.cases for r in results)
-    total_violations = sum(r.violations for r in results)
+
+def _run_self_test_section(args, hunt_filters, selftest_token):
+    """Printed self-test; returns (outcomes, survivors, mutation_report, unexpected)."""
     mutant_outcomes = {}
     survivors = []
     mutation_report = None
@@ -2283,10 +2500,73 @@ def main(argv=None) -> int:
             for s in mutation_report["survivors"]:
                 tag = "equivalent (documented)" if s not in unexpected_survivors else "SURVIVED"
                 print(f"  [{tag}] {s}")
+    return mutant_outcomes, survivors, mutation_report, unexpected_survivors
+
+
+def _final_totals(results, mutant_outcomes):
+    total_cases = sum(r.cases for r in results)
+    total_violations = sum(r.violations for r in results)
+    killed = sum(1 for o in mutant_outcomes.values() if o["killed"])
+    return total_cases, total_violations, killed
+
+
+def _emit_json_report(args, engine_desc, coverage_report, results,
+                      mutant_outcomes, mutation_report, passed, elapsed):
+    payload = {
+        "seed": args.seed, "scale": args.scale, "t_way": TWAY,
+        "engine": engine_desc, "elapsed_s": round(elapsed, 2),
+        "mined_constants": {k: len(v) for k, v in MINED.items()},
+        "line_coverage": coverage_report,
+        "hunts": [
+            {"name": r.name, "cases": r.cases, "violations": r.violations,
+             "coverage": r.coverage,
+             "examples": [(repr(c), d) for c, d in r.examples]}
+            for r in results
+        ],
+        "mutants": mutant_outcomes,
+        "mutation_score": mutation_report,
+        "passed": passed,
+    }
+    Path(args.json).write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    print(f"report written: {args.json}")
+
+
+def main(argv=None) -> int:
+    args = _parse_args(argv)
+
+    global TWAY
+    TWAY = args.t_way
+
+    print(f"MATH BUG HUNTER  seed={args.seed} scale={args.scale} t-way={TWAY}")
+    mined_total = sum(len(v) for v in MINED.values())
+    print("constants mined from AST: " +
+          ", ".join(f"{k}={len(v)}" for k, v in sorted(MINED.items())) +
+          f"  (total {mined_total}; domains use c-1/c/c+1 around each)")
+    engine_desc = f"rust core ({_RUST_BIN})" if _RUST_BIN else "python fallback (no rust binary found)"
+    print(f"engine: {engine_desc}")
+    print("-" * 100)
+
+    selected, hunt_filters, selftest_token = _select_hunts(args)
+    if hunt_filters and not selected:
+        print(f"error: no hunts match filter {hunt_filters}", file=sys.stderr)
+        return 2
+
+    started = time.time()
+    tracer = None if args.no_coverage else _LineTracer(
+        [MD.__file__, CM.__file__, EM.__file__, CU.__file__])
+    results = _run_selected(selected, args, tracer)
+
+    vacuous = []
+    _print_hunt_results(results, vacuous)
+    coverage_report = _coverage_report(tracer) if tracer is not None else {}
+    _print_coverage(coverage_report)
+
+    mutant_outcomes, survivors, mutation_report, unexpected_survivors = \
+        _run_self_test_section(args, hunt_filters, selftest_token)
 
     elapsed = time.time() - started
+    total_cases, total_violations, killed = _final_totals(results, mutant_outcomes)
     print("-" * 100)
-    killed = sum(1 for o in mutant_outcomes.values() if o["killed"])
     print(f"TOTAL cases={total_cases} violations={total_violations} "
           f"mutants_killed={killed}/{len(mutant_outcomes) if mutant_outcomes else '-'} "
           f"time={elapsed:.1f}s")
@@ -2298,23 +2578,8 @@ def main(argv=None) -> int:
     print(f"RESULT: {'PASS' if passed else 'FAIL'}")
 
     if args.json:
-        payload = {
-            "seed": args.seed, "scale": args.scale, "t_way": TWAY,
-            "engine": engine_desc, "elapsed_s": round(elapsed, 2),
-            "mined_constants": {k: len(v) for k, v in MINED.items()},
-            "line_coverage": coverage_report,
-            "hunts": [
-                {"name": r.name, "cases": r.cases, "violations": r.violations,
-                 "coverage": r.coverage,
-                 "examples": [(repr(c), d) for c, d in r.examples]}
-                for r in results
-            ],
-            "mutants": mutant_outcomes,
-            "mutation_score": mutation_report,
-            "passed": passed,
-        }
-        Path(args.json).write_text(json.dumps(payload, indent=2), encoding="utf-8")
-        print(f"report written: {args.json}")
+        _emit_json_report(args, engine_desc, coverage_report, results,
+                          mutant_outcomes, mutation_report, passed, elapsed)
     return 0 if passed else 1
 
 
