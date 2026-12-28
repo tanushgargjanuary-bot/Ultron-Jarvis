@@ -1,0 +1,154 @@
+"""Offline tests for core/updater.py — GitHub is faked, the filesystem is real.
+
+Run:  python -m unittest tests.test_updater -v
+"""
+
+import io
+import json
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from core.updater import (carry_config, latest_remote, prepare, read_state,
+                          should_check, stage_update, write_state)
+
+SHA_A = "a" * 40
+SHA_B = "b" * 40
+STAMP = "20990101-000000"
+
+
+def _remote_payload(sha=SHA_B, date="2026-12-28T09:31:39Z"):
+    return {"sha": sha, "commit": {"committer": {"date": date}}}
+
+
+def _zip_bytes(files: dict[str, str]) -> bytes:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        for name, data in files.items():
+            zf.writestr(name, data)
+    return buf.getvalue()
+
+
+def _new_zip(keys='{"gemini_api_key": "placeholder"}'):
+    return _zip_bytes({
+        "Ultron-Jarvis-main/main.py": "# new build\n",
+        "Ultron-Jarvis-main/run.ps1": "# launcher\n",
+        "Ultron-Jarvis-main/config/api_keys.json": keys,
+    })
+
+
+class _Install(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.root = Path(self._tmp.name)
+        self.install = self.root / "Ultron-Jarvis-inst"
+        (self.install / "config").mkdir(parents=True)
+        (self.install / "main.py").write_text("# installed build\n", encoding="utf-8")
+        (self.install / "config" / "api_keys.json").write_text(
+            '{"gemini_api_key": "REAL-KEY"}', encoding="utf-8")
+
+    def siblings(self):
+        return sorted(p.name for p in self.root.iterdir())
+
+
+class TestRemote(_Install):
+    def test_latest_remote_parses(self):
+        got = latest_remote(fetch_json=lambda url: _remote_payload())
+        self.assertEqual(got, {"sha": SHA_B, "date": "2026-12-28"})
+
+    def test_latest_remote_rejects_garbage(self):
+        self.assertIsNone(latest_remote(fetch_json=lambda url: {"sha": "nope"}))
+        self.assertIsNone(latest_remote(fetch_json=lambda url: (_ for _ in ()).throw(OSError("down"))))
+
+
+class TestPrepare(_Install):
+    def test_current_when_state_matches(self):
+        write_state(self.install, sha=SHA_B, checked_at=1.0)
+        called = []
+        res = prepare(self.install, fetch_json=lambda u: _remote_payload(),
+                      fetch_zip=lambda: called.append(1) or _new_zip(), now=100.0)
+        self.assertEqual(res["status"], "current")
+        self.assertEqual(called, [])  # never downloads when current
+        self.assertEqual(self.siblings(), ["Ultron-Jarvis-inst"])
+
+    def test_ready_stages_beside_and_carries_config(self):
+        res = prepare(self.install, fetch_json=lambda u: _remote_payload(),
+                      fetch_zip=_new_zip, now=100.0, stamp=STAMP)
+        self.assertEqual(res["status"], "ready")
+        new = Path(res["path"])
+        self.assertEqual(new.name, f"Ultron-Jarvis-{STAMP}")
+        self.assertEqual(new.parent, self.root)
+        self.assertTrue((new / "main.py").exists())
+        # The real keys came across; the archive's placeholder did not overwrite them.
+        keys = json.loads((new / "config" / "api_keys.json").read_text(encoding="utf-8"))
+        self.assertEqual(keys["gemini_api_key"], "REAL-KEY")
+        # The new copy knows its own build; the old copy is untouched.
+        self.assertEqual(read_state(new)["sha"], SHA_B)
+        self.assertIsNone(read_state(self.install).get("sha"))
+        self.assertEqual((self.install / "main.py").read_text(encoding="utf-8"), "# installed build\n")
+        # No staging litter left behind.
+        self.assertFalse(any(n.startswith(".ultron-staging") for n in self.siblings()))
+
+    def test_staged_hit_skips_redownload(self):
+        calls = []
+        def fetch_zip():
+            calls.append(1)
+            return _new_zip()
+        prepare(self.install, fetch_json=lambda u: _remote_payload(),
+                fetch_zip=fetch_zip, now=100.0, stamp=STAMP)
+        res = prepare(self.install, fetch_json=lambda u: _remote_payload(),
+                      fetch_zip=fetch_zip, now=200.0, stamp="20990101-010101")
+        self.assertEqual(res["status"], "staged")
+        self.assertEqual(len(calls), 1)  # downloaded once only
+
+    def test_check_only_reports_newer_without_downloading(self):
+        res = prepare(self.install, download=False,
+                      fetch_json=lambda u: _remote_payload(), now=100.0)
+        self.assertEqual(res["status"], "newer")
+        self.assertEqual(self.siblings(), ["Ultron-Jarvis-inst"])
+        # ...but the sighting is remembered, so the button can say UPDATE READY.
+        self.assertEqual(read_state(self.install)["latest_seen_sha"], SHA_B)
+
+    def test_unreachable_github_fails_quietly_and_throttles(self):
+        def boom(url):
+            raise OSError("no network")
+        res = prepare(self.install, fetch_json=boom, now=100.0)
+        self.assertEqual(res["status"], "failed")
+        self.assertTrue(res["detail"])
+        self.assertFalse(should_check(self.install, now=100.0 + 60))  # attempt recorded
+
+
+class TestStaging(_Install):
+    def test_zip_slip_is_refused_and_cleaned_up(self):
+        evil = _zip_bytes({"Ultron-Jarvis-main/main.py": "x\n", "../evil.txt": "boom\n"})
+        with self.assertRaises(ValueError):
+            stage_update(self.install, evil, SHA_B, stamp=STAMP)
+        self.assertFalse((self.root / "evil.txt").exists())
+        self.assertFalse(any(n.startswith(".ultron-staging") for n in self.siblings()))
+        self.assertEqual(self.siblings(), ["Ultron-Jarvis-inst"])
+
+    def test_archive_without_entry_point_is_refused(self):
+        junk = _zip_bytes({"Ultron-Jarvis-main/readme.txt": "hi\n"})
+        with self.assertRaises(ValueError):
+            stage_update(self.install, junk, SHA_B, stamp=STAMP)
+
+    def test_carry_config_without_config_is_harmless(self):
+        bare = self.root / "bare"
+        bare.mkdir()
+        self.assertFalse(carry_config(bare, self.install))
+
+
+class TestShouldCheck(_Install):
+    def test_fresh_stale_and_missing(self):
+        self.assertTrue(should_check(self.install, now=1000.0))  # never checked
+        write_state(self.install, checked_at=900.0)
+        self.assertFalse(should_check(self.install, now=1000.0, interval=3600))
+        self.assertTrue(should_check(self.install, now=1000.0 + 7200, interval=3600))
+        write_state(self.install, checked_at="not-a-number")
+        self.assertTrue(should_check(self.install, now=1000.0))
+
+
+if __name__ == "__main__":
+    unittest.main()
