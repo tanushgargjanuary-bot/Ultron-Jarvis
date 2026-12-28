@@ -46,6 +46,7 @@ HIGH, MEDIUM, LOW = "high", "medium", "low"
 SECRET_SHAPES = (
     (re.compile(r"\bsk-[A-Za-z0-9]{20,}"), "an OpenAI-shaped secret"),
     (re.compile(r"\bAIza[0-9A-Za-z_-]{30,}"), "a Google API key"),
+    (re.compile(r"\bAQ\.[0-9A-Za-z_-]{30,}"), "a Google Auth API key"),
     (re.compile(r"\bxox[baprs]-[0-9A-Za-z-]{10,}"), "a Slack token"),
     (re.compile(r"\bghp_[0-9A-Za-z]{30,}"), "a GitHub token"),
     (re.compile(r"\bgithub_pat_[0-9A-Za-z_]{40,}"), "a fine-grained GitHub token"),

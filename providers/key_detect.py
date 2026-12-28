@@ -131,6 +131,8 @@ def _found(provider_id: str, label: str, kind: str, confidence: str,
 _PREFIX_RULES = (
     (("AIza",), "gemini", "Google Gemini", "gemini_live",
      "AIza prefix — Google API key", 8, 39),
+    (("AQ.",), "gemini", "Google Gemini", "gemini_live",
+     "AQ. prefix — Google Auth API key (new format)", 8, 53),
     (("sk-ant-",), "anthropic", "Anthropic", "llm",
      "sk-ant- prefix — Anthropic API key", 0, 40),
     (("sk-or-v1-",), "openrouter", "OpenRouter", "llm",

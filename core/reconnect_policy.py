@@ -47,7 +47,7 @@ _SESSION_WORDS = ("resum", "handle", "session")
 _FAILURE_WORDS = ("invalid", "expired", "not found", "not_found", "unknown",
                   "no longer", "rejected", "closed")
 
-_CREDENTIAL = re.compile(r"(AIza[\w\-]{10,}|sk-[\w\-]{10,}|[A-Za-z0-9_\-]{32,})")
+_CREDENTIAL = re.compile(r"(AQ\.[\w\-]{10,}|AIza[\w\-]{10,}|sk-[\w\-]{10,}|[A-Za-z0-9_\-]{32,})")
 
 BASE_DELAY = 3.0
 MAX_DELAY = 30.0
