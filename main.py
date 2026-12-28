@@ -3477,7 +3477,10 @@ class JarvisLive:
                 # Invalid API key — stop hammering the API, prompt re-configuration.
                 # The message decides, never the number: see core/close_codes.py.
                 if close_codes.kind(err_str) == "key":
-                    self.ui.write_log("ERR: API key invalid — please re-enter your key.")
+                    self.ui.write_log(
+                        "ERR: the GEMINI LIVE key was refused — paste an AIza… key "
+                        "into the GEMINI LIVE box. Setup reopened; your saved "
+                        "setup is still filled in.")
                     self.ui.set_state("SLEEPING")
                     self.ui.prompt_reconfig()
                     while not self.ui._win._ready:
