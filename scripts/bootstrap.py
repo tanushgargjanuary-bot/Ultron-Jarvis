@@ -21,6 +21,14 @@ The outcome is cached in .venv/.ultron-ready, keyed by a hash of requirements.tx
 the Python version and this file's own version, so every later launch skips
 straight to the app. Nothing is installed outside .venv.
 
+A fresh folder — a ZIP extract, an updater-staged sibling — has no .venv, and
+reinstalling into it is the multi-minute path. Before installing, bootstrap
+looks for a sibling install on this machine whose marker matches this folder's
+requirements hash exactly; if one is found, .venv is linked to it (junction on
+Windows, symlink elsewhere) instead of rebuilt. The marker is the proof: it is
+only written after a full install plus the app-start check passed. Any failure
+in the linking falls through to the normal install, unchanged.
+
 setup.py still exists and still does the same install for someone who wants to run
 it by hand; this file is the version that also logs, recovers per package and
 checks the result. Keep the two policies in step: a package added to
@@ -33,6 +41,7 @@ import hashlib
 import importlib.util
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -302,6 +311,96 @@ def ready_marker(requirements: Path) -> str:
     return digest.hexdigest()
 
 
+def _link_dir(target: Path, link: Path) -> None:
+    """Create `link` as a directory link to `target` (a junction on Windows).
+
+    A junction needs no administrator rights and no developer-mode setting,
+    unlike a symlink on Windows. Raises OSError when the link cannot be made.
+    """
+    if os.name == "nt":
+        result = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+            check=False, capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
+        )
+        if result.returncode != 0:
+            raise OSError(result.stderr.strip() or "mklink failed")
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
+def _remove_link(link: Path) -> None:
+    """Remove a link this module made; a junction comes off with rmdir."""
+    try:
+        link.unlink()
+    except OSError:
+        link.rmdir()
+
+
+def _adopt_sibling_venv(own: Path, root: Path, wanted: str) -> bool:
+    """Point a just-created empty .venv at a sibling install's environment.
+
+    Every ZIP extract and every updater-staged sibling folder starts with no
+    .venv, so the launchers build a fresh empty one and bootstrap would
+    re-install everything — minutes, per update. A sibling folder whose
+    .ultron-ready marker matches `wanted` (this folder's requirements hash
+    under this Python) has already proven this exact set installed; linking
+    to it makes the marker check pass through the link. The empty shell the
+    launcher just made is shelved aside during linking and renamed back if
+    no candidate links, so every failure path leaves the folder exactly as
+    it was and the caller installs normally.
+    """
+    if not own.is_dir():
+        return False
+    candidates: list[tuple[float, Path]] = []
+    for marker in root.parent.glob(f"*/.venv/{MARKER_NAME}"):
+        try:
+            stamp_text = marker.read_text(encoding="ascii").strip()
+            stamp = marker.stat().st_mtime
+        except OSError as exc:
+            print(f"  (skipping unreadable sibling marker {marker}: {exc})", flush=True)
+            continue
+        if stamp_text != wanted:
+            continue
+        venv = marker.parent
+        if venv.resolve() == own.resolve():
+            continue
+        candidates.append((stamp, venv))
+    if not candidates:
+        return False
+    candidates.sort(key=lambda item: item[0], reverse=True)
+
+    shelved = own.with_name(own.name + ".ultron-empty")
+    try:
+        if shelved.exists():
+            shutil.rmtree(shelved, ignore_errors=True)
+        own.rename(shelved)
+    except OSError:
+        # Our own just-created venv cannot be moved (locked, exotic FS):
+        # leave everything as found and let the normal install proceed.
+        return False
+    for _mtime, venv in candidates:
+        try:
+            _link_dir(venv, own)
+            # Best-effort: on Windows the shelved shell holds this very
+            # interpreter's stub, so it may refuse deletion until exit. A
+            # leftover empty shell is harmless; the next launch shelves it
+            # again only if it can.
+            shutil.rmtree(shelved, ignore_errors=True)
+            return True
+        except OSError as exc:
+            print(f"  (sibling venv link failed: {exc}; trying the next)", flush=True)
+            try:
+                _remove_link(own)
+            except OSError as exc:
+                print(f"  (could not clear the failed link: {exc})", flush=True)
+    try:
+        shelved.rename(own)
+    except OSError as exc:
+        print(f"  (could not restore the empty .venv shell: {exc})", flush=True)
+    return False
+
+
 # ── entry point ──────────────────────────────────────────────────────────────
 
 
@@ -355,6 +454,17 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
         except OSError:
             pass
+
+    # No marker here (fresh folder) but a sibling install may already have
+    # this exact environment proven. Only when our own venv plainly has no
+    # packages yet — an interrupted install with packages present is repaired
+    # by the normal path below, never papered over with a link.
+    if not force and importlib.util.find_spec("PyQt6") is None:
+        if _adopt_sibling_venv(Path(sys.prefix), ROOT, ready_marker(requirements)):
+            print("\nReusing the Python environment from a sibling install "
+                  "(same packages, already installed) — skipping the long install.\n",
+                  flush=True)
+            return 0
 
     LOG_PATH.write_text("", encoding="utf-8")
     with LOG_PATH.open("a", encoding="utf-8") as log:

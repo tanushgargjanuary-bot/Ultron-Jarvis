@@ -212,7 +212,7 @@ edit the module docstring instead and run it again.
 | Module | Lines | What it is | Test |
 |---|---|---|---|
 | `audio.py` | 188 | Sample rates, formats and the conversions between them. | test_background_loops, test_evolution_rubrics, test_health_center, test_live_config, test_mute_state, test_native_build_check, test_native_claims, test_native_watch, test_piper_download, test_proof_gate, test_source_hygiene, test_suite_algorithms, test_suite_assistant, test_suite_providers, test_unified_undo, test_wake_word |
-| `base.py` | 362 | The contract every provider signs — and the only thing the rest of the app is | test_architecture_boundaries, test_autonomy_upgrades, test_collect_install, test_cost_accounting, test_crash, test_decision_layers, test_lint_ratchet, test_live_config, test_live_transport, test_local_detector, test_mark_integration, test_metacog_service, test_migrate_legacy, test_repair_judgment, test_routing_runtime, test_shipping, test_suite_algorithms, test_suite_assistant, test_upstream_sync |
+| `base.py` | 362 | The contract every provider signs — and the only thing the rest of the app is | test_architecture_boundaries, test_autonomy_upgrades, test_bootstrap, test_collect_install, test_cost_accounting, test_crash, test_decision_layers, test_lint_ratchet, test_live_config, test_live_transport, test_local_detector, test_mark_integration, test_metacog_service, test_migrate_legacy, test_repair_judgment, test_routing_runtime, test_shipping, test_suite_algorithms, test_suite_assistant, test_upstream_sync |
 | `connections.py` | 197 | providers/connections.py — one connection, reused, instead of one per call. | test_suite_providers, test_upstream_sync |
 | `engine_pipeline.py` | 17 | Backward-compatible re-export shim for ``core.orchestrator``. | test_architecture_boundaries, test_audio_features, test_core_foundation, test_live_config, test_live_transport, test_routing_runtime, test_suite_assistant |
 | `key_detect.py` | 210 | Paste-any-key onboarding: recognise which platform an API key belongs to. | test_api_key_detect |
@@ -231,7 +231,7 @@ edit the module docstring instead and run it again.
 | `config_manager.py` | 1,060 | Settings and keys: the one module that reads and writes `config/api_keys.json`. | test_atomic_file, test_bugfix_pass, test_config_safety, test_curriculum, test_edge_cases, test_file_controller_hardening, test_gemini_resilience, test_hud_fixes, test_local_fallback, test_mark_integration, test_native_watch, test_persona_switch_settings, test_philosophy, test_providers_panel_reports, test_providers_panel_threads, test_runtime_files_ignored, test_shipping, test_suite_assistant, test_triggers, test_ui_settings_writes, test_verify_script |
 | `memory_manager.py` | 802 | The long-term memory: what the user has asked Ultron to remember. | test_atomic_file, test_edge_cases, test_memory_changes, test_memory_safety, test_proof_gate, test_runtime_files_ignored, test_session_memory_search, test_suite_assistant, test_suite_safety, test_unified_undo, test_verify_script |
 
-## `scripts/` — 32 modules, 11,144 lines
+## `scripts/` — 32 modules, 11,254 lines
 
 | Module | Lines | What it is | Test |
 |---|---|---|---|
@@ -240,7 +240,7 @@ edit the module docstring instead and run it again.
 | `bench_connection.py` | 183 | scripts/bench_connection.py — the cost of opening a connection per call. | — |
 | `bench_sidecar.py` | 161 | scripts/bench_sidecar.py — is the Go sidecar actually smaller and faster? | — |
 | `bench_startup.py` | 222 | scripts/bench_startup.py — what the launch actually costs, measured. | test_suite_providers |
-| `bootstrap.py` | 386 | Local setup for the Ultron launcher — everything lands inside .venv. | test_boot_guard, test_bootstrap, test_check_install, test_dependency_policy, test_launchers, test_linux_launcher |
+| `bootstrap.py` | 496 | Local setup for the Ultron launcher — everything lands inside .venv. | test_boot_guard, test_bootstrap, test_check_install, test_dependency_policy, test_launchers, test_linux_launcher |
 | `branch_report.py` | 129 | Which branches exist, where each one points, and which names are the same commit. | test_branch_report |
 | `check_install.py` | 93 | Is everything in requirements.txt really installed in this environment? | test_check_install, test_dependency_policy |
 | `check_mutations.py` | 224 | Targeted seeded mutation checks; not a comprehensive mutation score. | — |
@@ -268,7 +268,7 @@ edit the module docstring instead and run it again.
 | `verify_display.py` | 162 | Does the window actually draw? Render it and look at the pixels. | test_suite_algorithms |
 | `verify_windows.py` | 386 | What only real Windows can answer, asked on real Windows. | test_suite_algorithms, test_ui_bridge |
 
-## `tests/` — 157 modules, 41,269 lines
+## `tests/` — 157 modules, 41,303 lines
 
 | Module | Lines | What it is | Test |
 |---|---|---|---|
@@ -291,7 +291,7 @@ edit the module docstring instead and run it again.
 | `test_bandit_weighted.py` | 111 | Regression tests for fractional bandit evidence and decayed strategy replay. | — |
 | `test_batch_gate.py` | 40 | Tests for core/custom_gate.py dispatch_batch — preventing same-turn confirmation bypasses. | — |
 | `test_boot_guard.py` | 739 | A change Ultron made to its own code has to survive a start, or it is put back. | — |
-| `test_bootstrap.py` | 376 | tests/test_bootstrap.py — the double-click path. | test_bootstrap, test_suite_safety |
+| `test_bootstrap.py` | 410 | tests/test_bootstrap.py — the double-click path. | test_bootstrap, test_suite_safety |
 | `test_branch_report.py` | 53 | Tests for the branch report: parsing, grouping, and the shallow-clone note. | — |
 | `test_bugfix_pass.py` | 633 | tests/test_bugfix_pass.py — defects found by reading the code, not by looking. | test_bugfix_pass |
 | `test_capability_guide.py` | 97 | Routing checks for the capability guide. | — |

@@ -372,5 +372,39 @@ class SkipBrowsersTests(unittest.TestCase):
             self.assertTrue(runner.called)
 
 
+class SiblingVenvAdoptionTests(unittest.TestCase):
+    """A fresh folder reuses a sibling install's proven .venv by link —
+    instead of re-installing everything (the multi-minute path)."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        base = Path(self._tmp.name)
+        self.root = base / "Ultron-Jarvis-new"
+        self.own = self.root / ".venv"
+        self.own.mkdir(parents=True)
+        (self.own / "pyvenv.cfg").write_text("", encoding="utf-8")
+        self.sibling = base / "Ultron-Jarvis-old" / ".venv"
+        self.sibling.mkdir(parents=True)
+
+    def test_matching_sibling_marker_is_adopted(self):
+        (self.sibling / bootstrap.MARKER_NAME).write_text("hash123", encoding="ascii")
+        self.assertTrue(bootstrap._adopt_sibling_venv(self.own, self.root, "hash123"))
+        self.assertEqual(
+            (self.own / bootstrap.MARKER_NAME).read_text(encoding="ascii").strip(),
+            "hash123",
+        )
+
+    def test_mismatched_sibling_marker_is_not_adopted(self):
+        (self.sibling / bootstrap.MARKER_NAME).write_text("other-hash", encoding="ascii")
+        self.assertFalse(bootstrap._adopt_sibling_venv(self.own, self.root, "hash123"))
+        self.assertTrue((self.own / "pyvenv.cfg").exists())
+        self.assertFalse((self.own / bootstrap.MARKER_NAME).exists())
+
+    def test_no_sibling_venv_leaves_own_untouched(self):
+        self.assertFalse(bootstrap._adopt_sibling_venv(self.own, self.root, "hash123"))
+        self.assertTrue((self.own / "pyvenv.cfg").exists())
+
+
 if __name__ == "__main__":
     unittest.main()
