@@ -268,7 +268,7 @@ edit the module docstring instead and run it again.
 | `verify_display.py` | 162 | Does the window actually draw? Render it and look at the pixels. | test_suite_algorithms |
 | `verify_windows.py` | 386 | What only real Windows can answer, asked on real Windows. | test_suite_algorithms, test_ui_bridge |
 
-## `tests/` — 157 modules, 41,303 lines
+## `tests/` — 157 modules, 41,343 lines
 
 | Module | Lines | What it is | Test |
 |---|---|---|---|
@@ -391,7 +391,7 @@ edit the module docstring instead and run it again.
 | `test_self_modify_gate.py` | 91 | `self_modify` and `system_prompt`: the two tools that change the assistant itself. | — |
 | `test_selfimprove.py` | 293 | tests/test_selfimprove.py — does the improvement loop only keep real gains? | test_selfimprove |
 | `test_session_memory_search.py` | 67 | Recall saved session summaries through the existing memory search path. | — |
-| `test_setup_overlay_detect.py` | 145 | Setup overlay: paste-any-key detection wiring (ui.SetupOverlay). | — |
+| `test_setup_overlay_detect.py` | 185 | Setup overlay: paste-any-key detection wiring (ui.SetupOverlay). | — |
 | `test_shipping.py` | 539 | tests/test_shipping.py — shipping to GitHub and updating from it, for real. | test_shipping |
 | `test_sidecar.py` | 155 | tests/test_sidecar.py — the compiled part must never be a hard requirement. | test_sidecar |
 | `test_situation.py` | 210 | tests/test_situation.py - what the assistant knows about the machine. | test_situation |

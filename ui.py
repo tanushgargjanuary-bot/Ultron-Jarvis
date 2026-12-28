@@ -1468,6 +1468,29 @@ class SetupOverlay(QWidget):
             self._mark_key_bad(True)
             self._key_input.setFocus()
             return
+        if key:
+            # A key shaped like another platform's cannot open the voice
+            # session however correct or unexpired it is — saving a Groq key
+            # here is exactly how it ends up refused by Google in a loop.
+            # Detection is format-only and offline (providers.key_detect, the
+            # same one the paste-any-key field uses): a certain/likely
+            # other-platform shape is refused by name; a real AIza key, or a
+            # shape nobody recognises, goes through and Google arbitrates.
+            try:
+                from providers.key_detect import detect_api_key
+                det = detect_api_key(key)
+            except Exception as exc:  # noqa: BLE001 — detection must never break setup
+                print(f"key detection unavailable ({exc})")
+                det = None
+            if det is not None and det.provider_id and det.provider_id != "gemini" \
+                    and det.confidence in ("certain", "likely"):
+                self._error.setText(
+                    f"That looks like a {det.label} key — it belongs in a provider "
+                    "row below, not the GEMINI LIVE box. Paste an AIza… Google AI "
+                    "Studio key here.")
+                self._mark_key_bad(True)
+                self._key_input.setFocus()
+                return
         if not key and not self._added:
             self._error.setText("Paste an API key at the top, or add at least one provider below.")
             self._mark_key_bad(True)
