@@ -266,6 +266,48 @@ class TestRestartHandoff(unittest.TestCase):
                                sleep=lambda _s: None)
             self.assertIn("FAILED", log.read_text(encoding="utf-8"))
 
+    def test_wait_for_exit_polls_until_the_pid_is_gone(self):
+        handoff = self._load()
+        answers = iter([True, True, False])
+        slept = []
+        gone = handoff.wait_for_exit(4242, timeout=5.0, poll=0.02,
+                                     alive=lambda _pid: next(answers),
+                                     sleep=slept.append,
+                                     monotonic=lambda: 0.0)
+        self.assertTrue(gone)
+        self.assertEqual(slept, [0.02, 0.02])
+
+    def test_wait_for_exit_times_out_while_pid_lives(self):
+        handoff = self._load()
+        clock = [0.0]
+        gone = handoff.wait_for_exit(
+            4242, timeout=0.05, poll=0.02, alive=lambda _pid: True,
+            sleep=lambda s: clock.__setitem__(0, clock[0] + s),
+            monotonic=lambda: clock[0])
+        self.assertFalse(gone)
+
+    def test_launch_waits_for_old_pid_then_launches_and_logs(self):
+        handoff = self._load()
+        captured = {}
+
+        def fake_popen(argv, **kwargs):
+            captured["argv"] = list(argv)
+            return type("P", (), {"pid": 31337})()
+
+        answers = iter([True, False])
+        with tempfile.TemporaryDirectory() as td:
+            log = Path(td) / "handoff.log"
+            pid = handoff.launch(
+                {"main": "new/main.py", "cwd": "new", "log": str(log),
+                 "wait_pid": "4242", "wait_timeout": "3.0"},
+                [], popen=fake_popen, sleep=lambda _s: None,
+                alive=lambda _pid: next(answers), monotonic=lambda: 0.0)
+            self.assertEqual(pid, 31337)
+            text = log.read_text(encoding="utf-8")
+            self.assertIn("pid=4242 exited", text)
+            self.assertIn("launched pid=31337", text)
+        self.assertEqual(captured["argv"][1], "new/main.py")
+
     def test_parse_splits_options_from_app_args(self):
         handoff = self._load()
         opts, app_args = handoff.parse(

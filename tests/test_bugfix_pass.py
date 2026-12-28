@@ -422,7 +422,9 @@ class RestartTests(Sandboxed):
 
             argv = captured["argv"]
             self.assertEqual(argv[0], sys.executable)
-            self.assertTrue(argv[1].endswith("restart_handoff.py"), argv)
+            self.assertEqual(argv[1], "-S")  # handoff skips site initialisation
+            self.assertTrue(argv[2].endswith("restart_handoff.py"), argv)
+            self.assertEqual(argv[argv.index("--wait-pid") + 1], str(os.getpid()))
             self.assertEqual(argv[argv.index("--main") + 1],
                              str(new_dir / "main.py"))
             self.assertEqual(argv[argv.index("--cwd") + 1], str(new_dir))

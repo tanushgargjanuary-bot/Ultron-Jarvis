@@ -54,14 +54,34 @@ from PyQt6.QtGui import (
 # but the multimedia plugins are a separate piece of the Qt install and can be
 # absent on a stripped-down system, so a failure here disables one feature
 # rather than stopping JARVIS from starting.
-try:
-    from PyQt6.QtMultimedia import QAudioOutput, QMediaPlayer
-    from PyQt6.QtMultimediaWidgets import QGraphicsVideoItem
-    HAVE_VIDEO = True
-except Exception as _e:            # noqa: BLE001 - reported, never fatal
-    QAudioOutput = QMediaPlayer = QGraphicsVideoItem = None
-    HAVE_VIDEO = False
-    print(f"[Video] playback unavailable ({_e}) — the HUD will not show video.")
+# Qt Multimedia loads lazily, on the first video (_ensure_video below):
+# its import and plugin load are a measurable slice of cold-start time,
+# and most launches never play a video. Until then HAVE_VIDEO is False
+# and the player names are None — the same state the old try/except
+# produced on a Qt build without multimedia, which every video method
+# already handles.
+QAudioOutput = QMediaPlayer = QGraphicsVideoItem = None
+HAVE_VIDEO = False
+_VIDEO_TRIED = False
+
+
+def _ensure_video() -> bool:
+    """Import Qt Multimedia on first use. True when video can play."""
+    global QAudioOutput, QMediaPlayer, QGraphicsVideoItem, HAVE_VIDEO, _VIDEO_TRIED
+    if _VIDEO_TRIED:
+        return HAVE_VIDEO
+    _VIDEO_TRIED = True
+    try:
+        from PyQt6.QtMultimedia import QAudioOutput as _audio_output
+        from PyQt6.QtMultimedia import QMediaPlayer as _media_player
+        from PyQt6.QtMultimediaWidgets import QGraphicsVideoItem as _video_item
+
+        QAudioOutput, QMediaPlayer, QGraphicsVideoItem = (
+            _audio_output, _media_player, _video_item)
+        HAVE_VIDEO = True
+    except Exception as _e:  # noqa: BLE001 - reported, never fatal
+        print(f"[Video] playback unavailable ({_e}) — the HUD will not show video.")
+    return HAVE_VIDEO
 
 from PyQt6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu,
@@ -4863,72 +4883,20 @@ class MainWindow(QMainWindow):
         _vid_hdr.addWidget(_vid_x)
         _vid_v.addLayout(_vid_hdr)
 
-        if HAVE_VIDEO:
-            # A GRAPHICS ITEM, NOT A QVideoWidget.
-            #
-            # QVideoWidget gets a native window of its own, and a native window
-            # is painted by the compositor above every ordinary widget that
-            # shares the screen with it — so the settings drawer opened
-            # *underneath* the video and raise_() could not help, because the
-            # two are not in the same painting order at all. A video item drawn
-            # into a QGraphicsView goes through Qt's own painter like any other
-            # widget, and anything laid over it stays over it.
-            self._video_scene = QGraphicsScene(self)
-            self._video_item = QGraphicsVideoItem()
-            self._video_scene.addItem(self._video_item)
-            self._video_widget = QGraphicsView(self._video_scene)
-            self._video_widget.setStyleSheet("background: #000; border: none;")
-            self._video_widget.setFrameShape(QGraphicsView.Shape.NoFrame)
-            self._video_widget.setHorizontalScrollBarPolicy(
-                Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-            self._video_widget.setVerticalScrollBarPolicy(
-                Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-            self._video_widget.setSizePolicy(
-                QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
-            )
-            _vid_v.addWidget(self._video_widget, stretch=1)
-
-            self._video_audio = QAudioOutput()
-            self._video_audio.setMuted(True)
-            self._video_player = QMediaPlayer()
-            self._video_player.setVideoOutput(self._video_item)
-            # Keep the picture filling the view as the window is resized.
-            self._video_item.nativeSizeChanged.connect(self._fit_video)
-            self._video_player.setAudioOutput(self._video_audio)
-            self._video_player.errorOccurred.connect(self._on_video_error)
-
-            # A SECOND player, for sound that arrives separately.
-            #
-            # YouTube no longer serves a single stream carrying both picture and
-            # sound — not for new uploads and not for old ones; checked against
-            # three videos including the oldest on the site, and every one of
-            # them offered zero combined formats. Picture and sound are two
-            # URLs, so they are two players, started together and nudged back
-            # into line by the timer below.
-            #
-            # A local file or a direct video URL still uses the first player
-            # alone: one stream, one player, nothing to synchronise.
-            self._video_sound = QMediaPlayer()
-            self._video_sound_out = QAudioOutput()
-            self._video_sound_out.setMuted(True)
-            self._video_sound.setAudioOutput(self._video_sound_out)
-
-            self._video_sync = QTimer(self)
-            self._video_sync.setInterval(1000)
-            self._video_sync.timeout.connect(self._sync_video_sound)
-        else:
-            self._video_scene = None
-            self._video_item = None
-            self._video_widget = None
-            self._video_player = None
-            self._video_audio = None
-            self._video_sound = None
-            self._video_sound_out = None
-            self._video_sync = None
-            _miss = QLabel("Video playback is not available in this Qt install.")
-            _miss.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            _miss.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
-            _vid_v.addWidget(_miss, stretch=1)
+        # Video widgets build lazily on first play (_build_video_widgets):
+        # Qt Multimedia's import/plugins and the player objects are
+        # start-up time most launches never spend. Every video attribute
+        # starts as None — the state the old no-multimedia build always
+        # had, and which all video methods already handle.
+        self._video_layout = _vid_v
+        self._video_scene = None
+        self._video_item = None
+        self._video_widget = None
+        self._video_player = None
+        self._video_audio = None
+        self._video_sound = None
+        self._video_sound_out = None
+        self._video_sync = None
 
         # Stack: 0 = animated HUD, 1 = live camera, 2 = video
         self._hud_cam_stack = QStackedWidget()
@@ -5189,6 +5157,79 @@ class MainWindow(QMainWindow):
     # Everything below runs on the Qt thread. Plugins and the assistant reach it
     # through the signals above, the same way every other panel is driven, so a
     # background thread never touches a widget.
+    def _build_video_widgets(self) -> bool:
+        """Build the video scene and players on first use; True if video can play.
+
+        Qt Multimedia (import, plugins, player objects) used to load during
+        window construction on every start, played or not. It loads here,
+        on the first _on_video_open. The "not available" label the eager
+        build showed at start-up is added on the first failed attempt
+        instead — most launches never try.
+        """
+        if self._video_player is not None:
+            return True
+        if not _ensure_video():
+            if not getattr(self, "_video_missing_shown", False):
+                self._video_missing_shown = True
+                _miss = QLabel("Video playback is not available in this Qt install.")
+                _miss.setAlignment(Qt.AlignmentFlag.AlignCenter)
+                _miss.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+                self._video_layout.addWidget(_miss, stretch=1)
+            return False
+        # A GRAPHICS ITEM, NOT A QVideoWidget.
+        #
+        # QVideoWidget gets a native window of its own, and a native window
+        # is painted by the compositor above every ordinary widget that
+        # shares the screen with it — so the settings drawer opened
+        # *underneath* the video and raise_() could not help, because the
+        # two are not in the same painting order at all. A video item drawn
+        # into a QGraphicsView goes through Qt's own painter like any other
+        # widget, and anything laid over it stays over it.
+        self._video_scene = QGraphicsScene(self)
+        self._video_item = QGraphicsVideoItem()
+        self._video_scene.addItem(self._video_item)
+        self._video_widget = QGraphicsView(self._video_scene)
+        self._video_widget.setStyleSheet("background: #000; border: none;")
+        self._video_widget.setFrameShape(QGraphicsView.Shape.NoFrame)
+        self._video_widget.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._video_widget.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self._video_widget.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
+        )
+        self._video_layout.addWidget(self._video_widget, stretch=1)
+
+        self._video_audio = QAudioOutput()
+        self._video_audio.setMuted(True)
+        self._video_player = QMediaPlayer()
+        self._video_player.setVideoOutput(self._video_item)
+        # Keep the picture filling the view as the window is resized.
+        self._video_item.nativeSizeChanged.connect(self._fit_video)
+        self._video_player.setAudioOutput(self._video_audio)
+        self._video_player.errorOccurred.connect(self._on_video_error)
+
+        # A SECOND player, for sound that arrives separately.
+        #
+        # YouTube no longer serves a single stream carrying both picture and
+        # sound — not for new uploads and not for old ones; checked against
+        # three videos including the oldest on the site, and every one of
+        # them offered zero combined formats. Picture and sound are two
+        # URLs, so they are two players, started together and nudged back
+        # into line by the timer below.
+        #
+        # A local file or a direct video URL still uses the first player
+        # alone: one stream, one player, nothing to synchronise.
+        self._video_sound = QMediaPlayer()
+        self._video_sound_out = QAudioOutput()
+        self._video_sound_out.setMuted(True)
+        self._video_sound.setAudioOutput(self._video_sound_out)
+
+        self._video_sync = QTimer(self)
+        self._video_sync.setInterval(1000)
+        self._video_sync.timeout.connect(self._sync_video_sound)
+        return True
+
     def _on_video_open(self, source: str, title: str, muted: bool,
                        audio_source: str = "") -> None:
         """Start a video in the middle of the HUD from a file or an address, with a title and a mute
@@ -5199,7 +5240,7 @@ class MainWindow(QMainWindow):
         come from two sources and a timer keeps them in step. The microphone check is run again once
         the video counts as playing.
         """
-        if not HAVE_VIDEO or not self._video_player:
+        if not self._video_player and not self._build_video_widgets():
             self.write_log("SYS: Video playback is not available in this Qt "
                            "install.")
             return
@@ -7796,12 +7837,17 @@ class MainWindow(QMainWindow):
         env.pop("QT_SCALE_FACTOR", None)   # same reason as _restart_app
         handoff = new_dir / "scripts" / "restart_handoff.py"
         if handoff.is_file():
-            argv = [sys.executable, str(handoff),
+            # -S: the handoff needs no site-packages, so skipping site
+            # initialisation is free speed on every update restart. It
+            # then waits for THIS process to actually exit (polling,
+            # timeout-capped) instead of a blind fixed grace sleep.
+            argv = [sys.executable, "-S", str(handoff),
                     "--cwd", str(new_dir),
                     "--log", str(new_dir / "logs" / "restart-handoff.log"),
                     "--exe", sys.executable,
                     "--main", str(new_dir / "main.py"),
-                    "--grace", "1.0",
+                    "--wait-pid", str(os.getpid()),
+                    "--wait-timeout", "3.0",
                     "--", *sys.argv[1:]]
         else:
             # A staged copy without the handoff script: launch it directly.
