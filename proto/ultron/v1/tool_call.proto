@@ -7,6 +7,8 @@
 // contract that has never been compiled. Two messages referenced by §2.2 and §2.8 are
 // not specified in the blueprint beyond their field names; they are included as
 // placeholders and marked TODO-UNSPECIFIED so the gap is visible rather than implied.
+// The §2.2 HEARTBEAT/LOG payloads below are fully specified by the blueprint
+// table and are declared completely; only the §2.8 telemetry arms stay TODO.
 //
 // Wire-compatibility rule (§4.1): prost (Rust) and protobuf (Python) must produce
 // byte-identical canonical bytes. Nothing in this file may use `map<>`, `float`, or
@@ -173,4 +175,30 @@ message TensorDescriptor {
   uint64 shm_offset = 2;
   uint64 nbytes = 3;
   uint64 generation = 4;   // v1.2 (P1): mismatch => frame discarded, never dereferenced
+}
+
+// ------------------------------------------------- §2.2 HEARTBEAT frame (0x04)
+//
+// §2.2 table: HEARTBEAT payload is `{timestamp_ns, rss_bytes, uptime_ns}` (§2.3).
+// Unlike the §2.8 telemetry arms, these fields ARE specified in the blueprint,
+// so this message is complete, not a placeholder. Supervisor heartbeat
+// consumption (missing-heartbeat -> UNRESPONSIVE) reads exactly these fields.
+
+message HeartbeatPayload {
+  int64 timestamp_ns = 1;   // CLOCK_MONOTONIC at emission
+  uint64 rss_bytes = 2;     // resident set size; OOM gate (§2.3) compares to budget
+  uint64 uptime_ns = 3;     // worker uptime; a reset here means the worker restarted
+}
+
+// ------------------------------------------------- §2.2 LOG frame (0x05)
+//
+// §2.2 table: LOG payload is `{level: u8, target: str, message: str,
+// fields_json: str}` (§2.8). proto3 has no u8; `level` is uint32, values
+// 0..=255 by convention (tracing LevelFilter ordering at the Rust edge).
+
+message LogPayload {
+  uint32 level = 1;
+  string target = 2;
+  string message = 3;
+  string fields_json = 4;
 }

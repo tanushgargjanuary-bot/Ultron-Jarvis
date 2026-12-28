@@ -30,7 +30,7 @@ edit the module docstring instead and run it again.
 | `confirm.py` | 162 | core/confirm.py — a confirmation the model cannot forge. | test_architecture_boundaries, test_ast_guardian_bypasses, test_batch_gate, test_boot_guard, test_gate_holds_input, test_mark_integration, test_memory_safety, test_mental, test_policy, test_prompt_editor, test_prompt_gate, test_runtime_files_ignored, test_self_change, test_self_modify_gate, test_suite_safety, test_ui_action |
 | `conversation_context.py` | 64 | Bounded transcript carry-over for session changes that cannot resume server state. | test_conversation_context, test_local_context_support |
 | `cost_accounting.py` | 271 | Explicit-price token cost estimates; never guess provider prices. | test_cost_accounting |
-| `crash.py` | 466 | core/crash.py — a crash that leaves a record, instead of a window that vanishes. | test_bugfix_pass, test_child_output, test_crash, test_dispatch_smoke, test_edge_cases, test_launch_guard, test_memory_safety, test_native_watch, test_piper_download, test_provider_schema, test_providers_panel_reports, test_providers_panel_threads, test_runtime_files_ignored, test_selfimprove, test_tool_contract, test_verify_script, test_video_player, test_wake_word, test_web_platforms |
+| `crash.py` | 466 | core/crash.py — a crash that leaves a record, instead of a window that vanishes. | test_bugfix_pass, test_child_output, test_crash, test_dispatch_smoke, test_edge_cases, test_launch_guard, test_ledger_selfcheck, test_memory_safety, test_native_watch, test_piper_download, test_provider_schema, test_providers_panel_reports, test_providers_panel_threads, test_runtime_files_ignored, test_selfimprove, test_tool_contract, test_verify_script, test_video_player, test_wake_word, test_web_platforms |
 | `curriculum.py` | 252 | core/curriculum.py — the eight subjects Ultron holds, from basics to advanced. | test_curriculum, test_mental |
 | `custom_gate.py` | 165 | Human-only, fail-closed action gate for both MARK voice engines. | test_architecture_boundaries, test_batch_gate, test_display_text, test_gate_holds_input, test_mark_integration, test_policy |
 | `digest.py` | 221 | core/digest.py — the daily digest: it tells you, and it does nothing else. | test_background_loops, test_crash, test_plugins_bundle, test_proof_gate, test_self_change, test_suite_assistant |
@@ -40,7 +40,7 @@ edit the module docstring instead and run it again.
 | `expression.py` | 293 | core/expression.py — what the face is feeling, as numbers. | test_expression, test_launchers, test_plugins_bundle, test_upstream_sync |
 | `failures.py` | 130 | Where a failure goes when nothing can be done about it. | test_background_loops, test_child_output, test_computer_capability, test_config_safety, test_crash, test_dispatch_smoke, test_file_controller_hardening, test_gemini_resilience, test_health_center, test_hybrid_ipc, test_installer, test_leaf_generations, test_memory_safety, test_native_watch, test_providers_panel_reports, test_self_change, test_suite_assistant, test_tool_contract, test_tool_gateway, test_triggers, test_tts_fallback, test_video_player, test_wake_word |
 | `fuzzy.py` | 488 | core/fuzzy.py — matching what somebody said to what is actually installed. | test_fuzzy |
-| `gemini.py` | 1,002 | One place where the assistant's one-shot Gemini calls are made. | test_gemini_api_version, test_gemini_local_auto_fallback, test_gemini_resilience, test_local_fallback, test_routing_runtime, test_suite_assistant, test_suite_providers |
+| `gemini.py` | 1,002 | One place where the assistant's one-shot Gemini calls are made. | test_api_key_detect, test_gemini_api_version, test_gemini_local_auto_fallback, test_gemini_resilience, test_local_fallback, test_routing_runtime, test_suite_assistant, test_suite_providers |
 | `github.py` | 202 | core/github.py — GitHub, natively, with the token kept where tokens belong. | test_boot_guard, test_dependency_policy, test_file_controller_hardening, test_hybrid_ipc, test_lint_ratchet, test_native_build_check, test_native_watch, test_pr_readiness, test_readme, test_removed_features, test_schedule_packs, test_self_change, test_suite_algorithms, test_suite_safety, test_supervisor_source, test_upstream_sync, test_web_platforms, test_workflow_hygiene |
 | `heartbeat.py` | 108 | core/heartbeat.py — Client-side heartbeat emitter for ULTRON. | test_dispatch_smoke, test_hybrid_ipc, test_native_build_check, test_native_watch |
 | `hotkey.py` | 185 | Push-to-talk — hold a key, speak, release. | test_ui_ladder |
@@ -64,7 +64,7 @@ edit the module docstring instead and run it again.
 | `personas.py` | 96 | Assistant personas: behavior and face animation, independent of appearance. | test_personas |
 | `philosophy.py` | 399 | core/philosophy.py — the minds Ultron thinks with. | test_bootstrap, test_philosophy |
 | `platform_support.py` | 175 | core/platform_support.py — what this particular machine can actually let the | test_core_foundation |
-| `platforms.py` | 134 | core/platforms.py — the other technical platforms, read-only and honest. | test_applescript_quoting, test_web_platforms |
+| `platforms.py` | 134 | core/platforms.py — the other technical platforms, read-only and honest. | test_api_key_detect, test_applescript_quoting, test_web_platforms |
 | `plugin_loader.py` | 407 | Plugin discovery, validation, collision detection, and dispatch. | test_dispatch_smoke, test_fast_gate_groups, test_leaf_reload, test_plugins_bundle, test_provider_schema, test_suite_safety, test_tool_contract |
 | `policy.py` | 480 | core/policy.py — risk tiers that decide whether an action needs a human. | test_action_audit, test_architecture_boundaries, test_ast_guardian, test_ast_guardian_bypasses, test_bugfix_pass, test_fast_gate_groups, test_gate_holds_input, test_leaf_reload, test_local_detector, test_mcp_client, test_mental, test_policy, test_prompt_editor, test_prompt_gate, test_self_change, test_self_modify_gate, test_suite_assistant, test_suite_providers, test_suite_safety, test_tool_contract, test_update_releases, test_wallpaper_url |
 | `process_watch.py` | 519 | core/process_watch.py — supervising the jobs Ultron did not start. | test_process_watch, test_sidecar |
@@ -87,7 +87,7 @@ edit the module docstring instead and run it again.
 | `tool_prompt.py` | 120 | How a tool is described to the model — and what makes it ever get called. | test_triggers |
 | `tool_usage.py` | 245 | Which tools are actually called — the other half of a trigger. | test_bugfix_pass, test_config_safety, test_tool_gateway, test_tool_usage_loop, test_triggers |
 | `trie.py` | 140 | core/trie.py — a prefix tree for "what could they be about to say?". | test_suite_algorithms |
-| `tts.py` | 478 | Text-to-Speech engines for MARK XL. | test_local_fallback, test_piper_download, test_proof_gate, test_tts_fallback |
+| `tts.py` | 478 | Text-to-Speech engines for MARK XL. | test_api_key_detect, test_local_fallback, test_piper_download, test_proof_gate, test_tts_fallback |
 | `ui_action.py` | 426 | core/ui_action.py — acting on a ref, and knowing when not to. | test_ui_action, test_ui_atspi, test_ui_ladder |
 | `ui_atspi.py` | 435 | core/ui_atspi.py — a native Linux accessibility-tree adapter. | test_atspi_sidecar, test_proof_gate, test_ui_atspi, test_ui_control_action |
 | `ui_atspi_sidecar.py` | 356 | Bridge the app venv to the distro's system-Python AT-SPI binding. | test_atspi_sidecar, test_ui_atspi |
@@ -105,7 +105,7 @@ edit the module docstring instead and run it again.
 | `webapi.py` | 159 | core/webapi.py — one bounded, cached JSON reader for the public web. | test_schedule_packs, test_web_platforms |
 | `worktree_isolation.py` | 44 | Ephemeral git worktree isolation for safe automated code edits and tests. | test_pillar4_capabilities |
 
-## `custom_jarvis/` — 38 modules, 15,293 lines
+## `custom_jarvis/` — 38 modules, 15,405 lines
 
 | Module | Lines | What it is | Test |
 |---|---|---|---|
@@ -124,7 +124,7 @@ edit the module docstring instead and run it again.
 | `local_fallback.py` | 396 | Prepare an explicitly approved, small local model as a temporary fallback. | test_child_output, test_gemini_resilience, test_local_fallback |
 | `mcp_client.py` | 743 | One client for every MCP server on this machine, instead of two hundred adaptors. | test_mcp_client |
 | `meta_tool_radar.py` | 229 | Find repeated tool workflows that can become safe, reusable meta-tool skills. | test_meta_tool_radar |
-| `metacog.py` | 497 | custom_jarvis/metacog.py — knowing what it knows, and learning how it learns. | test_autonomy_upgrades, test_bandit_weighted, test_decision_layers, test_metacog, test_metacog_service |
+| `metacog.py` | 609 | custom_jarvis/metacog.py — knowing what it knows, and learning how it learns. | test_autonomy_upgrades, test_bandit_weighted, test_decision_layers, test_ledger_selfcheck, test_metacog, test_metacog_service |
 | `metacog_tools.py` | 404 | custom_jarvis/metacog_tools.py — the metacognitive tools, as tools. | test_autonomy_upgrades |
 | `pack_tools.py` | 89 | custom_jarvis/pack_tools.py — the handles that let Ultron extend itself. | test_schedule_packs |
 | `plan_state.py` | 319 | One plan on disk, so a restart does not lose the work. | test_autonomy_upgrades, test_metacog_service, test_plan_state |
@@ -153,7 +153,7 @@ edit the module docstring instead and run it again.
 | Module | Lines | What it is | Test |
 |---|---|---|---|
 | `crypto_ident.py` | 113 | crypto_ident — what is this string, and what is this file? | test_plugins_bundle, test_suite_safety |
-| `custom_jarvis.py` | 67 | Our extra evidence/repair capabilities, hosted inside the original MARK HUD. | test_architecture_boundaries, test_autonomy_upgrades, test_bandit_weighted, test_child_output, test_decision_layers, test_dispatch_smoke, test_fast_gate_groups, test_health_center, test_local_fallback, test_mark_integration, test_mcp_client, test_meta_tool_radar, test_metacog, test_metacog_service, test_plan_state, test_policy, test_repair_judgment, test_schedule_packs, test_self_healing, test_self_modify_gate, test_shipping, test_source_hygiene, test_suite_assistant, test_suite_safety, test_tool_contract, test_unified_undo, test_update_releases, test_upstream_sync, test_web_platforms |
+| `custom_jarvis.py` | 67 | Our extra evidence/repair capabilities, hosted inside the original MARK HUD. | test_architecture_boundaries, test_autonomy_upgrades, test_bandit_weighted, test_child_output, test_decision_layers, test_dispatch_smoke, test_fast_gate_groups, test_health_center, test_ledger_selfcheck, test_local_fallback, test_mark_integration, test_mcp_client, test_meta_tool_radar, test_metacog, test_metacog_service, test_plan_state, test_policy, test_repair_judgment, test_schedule_packs, test_self_healing, test_self_modify_gate, test_shipping, test_source_hygiene, test_suite_assistant, test_suite_safety, test_tool_contract, test_unified_undo, test_update_releases, test_upstream_sync, test_web_platforms |
 | `dev_cron.py` | 140 | dev_cron — explain a cron expression in words, and say when it runs next. | test_plugins_bundle, test_suite_safety |
 | `dev_hash.py` | 70 | dev_hash — hashes, HMAC and base64, in one place. | test_plugins_bundle, test_suite_safety |
 | `dev_json.py` | 88 | dev_json — look at JSON properly instead of guessing. | test_plugins_bundle, test_suite_safety |
@@ -206,7 +206,7 @@ edit the module docstring instead and run it again.
 | `web_search.py` | 437 | The web search tool: searches the web and returns the results as text, in the modes search, news, | test_action_audit, test_bugfix_pass, test_mental, test_policy, test_tool_usage_loop, test_triggers |
 | `youtube_video.py` | 526 | The YouTube tool: plays a video, summarises one from its transcript, gets a video's details, and | test_unified_undo |
 
-## `providers/` — 11 modules, 3,949 lines
+## `providers/` — 12 modules, 4,159 lines
 
 | Module | Lines | What it is | Test |
 |---|---|---|---|
@@ -214,6 +214,7 @@ edit the module docstring instead and run it again.
 | `base.py` | 362 | The contract every provider signs — and the only thing the rest of the app is | test_architecture_boundaries, test_autonomy_upgrades, test_collect_install, test_cost_accounting, test_crash, test_decision_layers, test_lint_ratchet, test_live_config, test_live_transport, test_local_detector, test_mark_integration, test_metacog_service, test_migrate_legacy, test_repair_judgment, test_routing_runtime, test_shipping, test_suite_algorithms, test_suite_assistant, test_upstream_sync |
 | `connections.py` | 197 | providers/connections.py — one connection, reused, instead of one per call. | test_suite_providers, test_upstream_sync |
 | `engine_pipeline.py` | 17 | Backward-compatible re-export shim for ``core.orchestrator``. | test_architecture_boundaries, test_audio_features, test_core_foundation, test_live_config, test_live_transport, test_routing_runtime, test_suite_assistant |
+| `key_detect.py` | 210 | Paste-any-key onboarding: recognise which platform an API key belongs to. | test_api_key_detect |
 | `llm_openai.py` | 826 | One file, every OpenAI-compatible endpoint — local servers and hosted APIs alike. | test_bugfix_pass, test_edge_cases, test_routing_runtime, test_suite_providers |
 | `registry.py` | 203 | Discovery and configuration for the providers folder. | test_app_resolver, test_autonomy_upgrades, test_dispatch_smoke, test_edge_cases, test_live_config, test_live_transport, test_mark_integration, test_mcp_client, test_mental, test_plugins_bundle, test_proof_gate, test_providers_panel_reports, test_repair_judgment, test_schedule_packs, test_suite_safety, test_tool_contract, test_triggers, test_unified_undo, test_upstream_sync, test_web_platforms |
 | `schema.py` | 458 | Tool declarations, translated — and trimmed to what a small model can hold. | test_edge_cases, test_hybrid_ipc, test_live_config, test_mcp_client, test_prompt_gate, test_provider_schema, test_repair_judgment, test_self_modify_gate, test_tool_contract |
@@ -257,7 +258,7 @@ edit the module docstring instead and run it again.
 | `run_test_shard.py` | 79 | Run one deterministic, module-isolated shard of the unittest suite. | test_test_sharding |
 | `stress_custom.py` | 200 | Reproducible local repair stress checks; no real model/provider calls. | — |
 | `upstream_sync.py` | 982 | Compare upstream Mark with Ultron and say, in plain words, what moved and what needs a decision. | test_glossary, test_upstream_sync |
-| `verify.py` | 237 | Offline migration verification; never starts a voice session or contacts a provider. | test_boot_guard, test_dependency_policy, test_health_center, test_local_ocr, test_mental, test_metacog, test_schedule_packs, test_self_change, test_shipping, test_suite_algorithms, test_suite_safety, test_verify_script, test_web_platforms, test_workflow_hygiene |
+| `verify.py` | 237 | Offline migration verification; never starts a voice session or contacts a provider. | test_boot_guard, test_dependency_policy, test_health_center, test_ledger_selfcheck, test_local_ocr, test_mental, test_metacog, test_schedule_packs, test_self_change, test_shipping, test_suite_algorithms, test_suite_safety, test_verify_script, test_web_platforms, test_workflow_hygiene |
 | `verify_all.py` | 135 | Every capability check, one table, one verdict. | test_suite_algorithms, test_suite_safety |
 | `verify_atspi.py` | 66 | Read-only diagnostic for ULTRON's optional native Linux AT-SPI bridge. | test_verify_atspi |
 | `verify_audio.py` | 140 | Microphone and speaker, driven the way the app drives them. | test_suite_algorithms |
@@ -266,7 +267,7 @@ edit the module docstring instead and run it again.
 | `verify_display.py` | 162 | Does the window actually draw? Render it and look at the pixels. | test_suite_algorithms |
 | `verify_windows.py` | 386 | What only real Windows can answer, asked on real Windows. | test_suite_algorithms, test_ui_bridge |
 
-## `tests/` — 153 modules, 40,699 lines
+## `tests/` — 156 modules, 41,039 lines
 
 | Module | Lines | What it is | Test |
 |---|---|---|---|
@@ -275,6 +276,7 @@ edit the module docstring instead and run it again.
 | `test_action_audit.py` | 35 | The HUD line reports a policy tier and a tool's own outcome, without guessing. | — |
 | `test_agent_playbook.py` | 288 | docs/reference/CODING_AGENT_PLAYBOOK.md: a playbook for coding agents that obeys its own rules. | — |
 | `test_agent_workspace.py` | 26 | Tests for the read-only agent workspace report helpers. | — |
+| `test_api_key_detect.py` | 146 | Paste-any-key onboarding: providers/key_detect.py. | test_setup_overlay_detect |
 | `test_app_resolver.py` | 213 | Offline tests for capability-based application resolution (core/app_resolver.py) | — |
 | `test_applescript_quoting.py` | 164 | Model-supplied text must not be able to leave an AppleScript string (macOS paths). | — |
 | `test_architecture_boundaries.py` | 85 | Architecture fitness tests for dependency direction. | — |
@@ -332,6 +334,7 @@ edit the module docstring instead and run it again.
 | `test_launchers.py` | 176 | tests/test_launchers.py — the PowerShell entry points. | test_launchers |
 | `test_leaf_generations.py` | 153 | Generation swaps happen between sessions and retain a reversible predecessor. | — |
 | `test_leaf_reload.py` | 122 | The leaf loaders can build fresh registries without touching core modules. | — |
+| `test_ledger_selfcheck.py` | 80 | Ledger self-check (fractal SYS6, Hub batch D10): verify() receipts. | — |
 | `test_lint_ratchet.py` | 353 | `scripts/lint_ratchet.py`: the fast gate's lint step, compared with the base instead of with zero. | — |
 | `test_linux_launcher.py` | 139 | Regression tests for the sole approved Linux/Omarchy preview launcher. | — |
 | `test_live_config.py` | 402 | tests/test_live_config.py — can a session actually be configured, and does the | test_live_config |
@@ -349,8 +352,8 @@ edit the module docstring instead and run it again.
 | `test_memory_safety.py` | 315 | What the user asked to be remembered must survive a crash, a bad file and a busy file. | — |
 | `test_mental.py` | 380 | The syllabus doing work: every citation true, every algorithm answering. | — |
 | `test_meta_tool_radar.py` | 231 | Tests for evidence-led, privacy-minimal meta-tool discovery and building. | — |
-| `test_metacog.py` | 280 | tests/test_metacog.py — knowing what it knows, and learning how it learns. | test_metacog, test_metacog_service |
-| `test_metacog_service.py` | 487 | tests/test_metacog_service.py — the metacognitive tools and skills, in the app. | test_metacog_service |
+| `test_metacog.py` | 313 | tests/test_metacog.py — knowing what it knows, and learning how it learns. | test_metacog, test_metacog_service |
+| `test_metacog_service.py` | 488 | tests/test_metacog_service.py — the metacognitive tools and skills, in the app. | test_metacog_service |
 | `test_migrate_legacy.py` | 178 | Offline tests for scripts/migrate_legacy.py. | — |
 | `test_mute_state.py` | 324 | `actions/computer_settings.py`: "mute" means muted, "unmute" means not muted, and the answer says what was read back. | — |
 | `test_native_build_check.py` | 241 | The check that builds `native/ultron-core`, and what it is allowed to claim. | — |
@@ -387,6 +390,7 @@ edit the module docstring instead and run it again.
 | `test_self_modify_gate.py` | 91 | `self_modify` and `system_prompt`: the two tools that change the assistant itself. | — |
 | `test_selfimprove.py` | 293 | tests/test_selfimprove.py — does the improvement loop only keep real gains? | test_selfimprove |
 | `test_session_memory_search.py` | 67 | Recall saved session summaries through the existing memory search path. | — |
+| `test_setup_overlay_detect.py` | 80 | Setup overlay: paste-any-key detection wiring (ui.SetupOverlay). | — |
 | `test_shipping.py` | 539 | tests/test_shipping.py — shipping to GitHub and updating from it, for real. | test_shipping |
 | `test_sidecar.py` | 155 | tests/test_sidecar.py — the compiled part must never be a hard requirement. | test_sidecar |
 | `test_situation.py` | 210 | tests/test_situation.py - what the assistant knows about the machine. | test_situation |

@@ -1,6 +1,6 @@
 > **What this is:** A local-first, voice-capable desktop assistant for Windows with screen perception and safety-gated tool execution.
 > **Who it's for:** Power users and developers experimenting with an autonomous desktop assistant and multi-provider voice pipeline.
-> **Status:** Active preview — 2026-12-26
+> **Status:** Active preview — 2026-12-27
 
 ---
 
@@ -52,8 +52,8 @@ Ultron is not a toy wrapper around an API. It is an agentic personal intelligenc
                                                  │
                                   ┌──────────────▼──────────────┐
                                   │   Adaptive Provider Router  │
-                                  │  (Gemini Live / OpenAI /    │
-                                  │   Claude / Local Ollama)    │
+                                  │  (Gemini Live / OpenAI-    │
+                                  │   compatible / local)      │
                                   └──────────────┬──────────────┘
                                                  │
         ┌────────────────────────────────────────┼────────────────────────────────────────┐
@@ -67,7 +67,7 @@ Ultron is not a toy wrapper around an API. It is an agentic personal intelligenc
 └────────────────┘                      └─────────────────┘                      └─────────────────┘
 ```
 
-- 🎙️ **Streaming Real-Time Voice Conversation:** Low-latency conversational loop with Gemini Live, Kokoro TTS, and local STT/TTS fallbacks.
+- 🎙️ **Streaming Real-Time Voice Conversation:** Low-latency conversational loop with Gemini Live, plus local fallbacks — Whisper speech-to-text and Piper/system text-to-speech.
 - 🖥️ **Autonomous Computer Control:** Native window automation, file controller with automatic atomic backups, shell executions, and visual screen inspection.
 - 🌐 **Deep Web & Search Integration:** Safe, bounded public web scraping and synthesis adhering strictly to `robots.txt` boundaries and public access rules.
 - 🛡️ **Guarded 5-Stage Self-Change:** Ultron can propose, rehearse, verify, and confirm modifications to its own non-referee codebase with strict rollback capabilities.
@@ -103,7 +103,7 @@ The Linux launcher creates a private Python environment and runs the shared setu
 ### 3. Configure Your Provider Keys
 Configure your preferred AI provider in `config/api_keys.json` (or via the interactive HUD settings). That file is created locally and gitignored — it holds secrets, so never commit it:
 - **Gemini Live / Google GenAI** (Primary multimodal streaming)
-- **OpenAI / Claude / OpenRouter** (Multi-provider failover)
+- **OpenAI-compatible providers** (OpenRouter, Groq, DeepSeek, Mistral, xAI, Together, Cerebras and others — the full list is the provider catalogue in the app; multi-provider failover). Anthropic keys are recognised by the setup screen but have no preset in this build; enter that address manually.
 - **Local Ollama / Llama.cpp / GGUF files** (air-gapped offline fallback; discovered automatically and measured — see the local-model note below)
 
 ---
@@ -152,18 +152,18 @@ Choose **Holographic** in the assistant customization panel for a bright aqua pa
 Ultron enforces rigorous verification to ensure code reliability:
 
 ```bash
-# Quick offline invariant and syntax gate (< 1 second)
+# Quick offline invariant and syntax gate
 python scripts/fast_verify.py
 
 # Provider tool schema contract verification
-python -m pytest tests/test_provider_schema.py -q
+python -m unittest tests.test_provider_schema -v
 
 # Core capability test suite
 python -m unittest tests.test_capability_guide tests.test_computer_capability tests.test_health_center tests.test_readme tests.test_themes tests.test_web_read -q
 
 # Mathematical bug hunt and invariant suite (offline, simulated models)
 python tools/math_bug_hunter.py --scale quick
-python -m unittest discover -s python/ultron_workers/tests -p 'test_math_invariants.py' -v
+PYTHONPATH=python python -m unittest discover -s python/ultron_workers/tests -p 'test_math_invariants.py' -v
 
 # Full test regression suite
 python scripts/verify.py

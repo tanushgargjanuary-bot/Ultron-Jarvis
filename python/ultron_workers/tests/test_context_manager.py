@@ -3,10 +3,12 @@ of silently truncating, and the summarise/drop ladder is fully accounted for."""
 
 from __future__ import annotations
 
+import dataclasses
 import unittest
 
 from ultron_workers.context_manager import (
     ContextManager,
+    Message,
     build_carryover,
     estimate_tokens,
     extractive_summary,
@@ -18,6 +20,12 @@ class EstimateTests(unittest.TestCase):
         self.assertEqual(estimate_tokens(""), 0)
         self.assertEqual(estimate_tokens("abcd"), 1)
         self.assertEqual(estimate_tokens("abcde"), 2)
+
+
+    def test_message_tokens_cached_and_replace_recomputes(self):
+        msg = Message(role="user", content="hello world")
+        self.assertEqual(msg.tokens, estimate_tokens("hello world"))
+        self.assertEqual(dataclasses.replace(msg, content="hi").tokens, estimate_tokens("hi"))
 
 
 class PrepareTests(unittest.TestCase):
