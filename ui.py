@@ -1005,7 +1005,7 @@ class SetupOverlay(QWidget):
         # ── 1. the Live brain ────────────────────────────────────────────────
         layout.addWidget(_lbl("GEMINI LIVE  (voice, camera, the conversation)",
                               8, color=C.TEXT_DIM, align=Qt.AlignmentFlag.AlignLeft))
-        self._key_input = _field("AIza…   —  leave blank to use a provider below")
+        self._key_input = _field("Google AI Studio key   —  leave blank to use a provider below")
         self._key_input.setEchoMode(QLineEdit.EchoMode.Password)
         self._key_input.textChanged.connect(self._on_key_edited)
         self._key_input.textChanged.connect(self._update_key_previews)
@@ -1224,6 +1224,14 @@ class SetupOverlay(QWidget):
             self._any_hint.setText(f"Looks like {det.label} — press Tab or Enter to set the voice brain.")
         elif plan["slot"] == "provider":
             self._any_hint.setText(f"Looks like {det.label} — press Tab or Enter to select that platform.")
+        elif det.incomplete:
+            # Recognised shape, implausible length: a truncated paste (e.g.
+            # the masked list display copied instead of the full key).
+            # Routing refuses to slot it (manual), so say that plainly
+            # instead of promising a Tab-apply that will not happen.
+            self._any_hint.setText(
+                f"That looks truncated ({len(_key)} chars) — copy the full key "
+                "again (Google AI Studio: open the key, then Copy key) and paste it whole.")
         elif det.confidence == "ambiguous":
             names = " or ".join(label for _pid, label, _kind in det.candidates)
             self._any_hint.setText(f"That key shape matches {names} — pick the platform below.")
@@ -1232,7 +1240,9 @@ class SetupOverlay(QWidget):
         elif det.confidence != "unknown":
             self._any_hint.setText(f"Looks like {det.label} — press Tab or Enter to apply.")
         else:
-            self._any_hint.setText("")
+            self._any_hint.setText(
+                "Key shape not recognized — if this is a Google AI Studio key, "
+                "paste it into the GEMINI LIVE box below.")
 
     def _apply_any_key(self):
         """editingFinished: move the key into its detected home and select it.
@@ -1448,7 +1458,7 @@ class SetupOverlay(QWidget):
         self._rejected_key = self._key_input.text().strip()
         self._key_banner.setText(
             "The GEMINI LIVE key was refused by Google. Paste a Google AI Studio "
-            "key (starts with AIza…) into the GEMINI LIVE box — a Groq, OpenAI or "
+            "key (AIza… or AQ.… format) into the GEMINI LIVE box — a Groq, OpenAI or "
             "DeepSeek key in a provider row cannot open the voice session.")
         self._key_banner.setVisible(True)
         self._mark_key_bad(True)
@@ -1517,7 +1527,7 @@ class SetupOverlay(QWidget):
             # was stuck in, with no hint which box mattered.
             self._error.setText(
                 "That is the same key Google just refused — paste a different "
-                "AIza… key into the GEMINI LIVE box.")
+                "Google AI Studio key into the GEMINI LIVE box.")
             self._mark_key_bad(True)
             self._key_input.setFocus()
             return
@@ -1527,7 +1537,7 @@ class SetupOverlay(QWidget):
             # here is exactly how it ends up refused by Google in a loop.
             # Detection is format-only and offline (providers.key_detect, the
             # same one the paste-any-key field uses): a certain/likely
-            # other-platform shape is refused by name; a real AIza key, or a
+            # other-platform shape is refused by name; a real Google key, or a
             # shape nobody recognises, goes through and Google arbitrates.
             try:
                 from providers.key_detect import detect_api_key
@@ -1539,7 +1549,7 @@ class SetupOverlay(QWidget):
                     and det.confidence in ("certain", "likely"):
                 self._error.setText(
                     f"That looks like a {det.label} key — it belongs in a provider "
-                    "row below, not the GEMINI LIVE box. Paste an AIza… Google AI "
+                    "row below, not the GEMINI LIVE box. Paste a Google AI "
                     "Studio key here.")
                 self._mark_key_bad(True)
                 self._key_input.setFocus()

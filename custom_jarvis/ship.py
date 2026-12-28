@@ -63,6 +63,7 @@ _TOKEN_SHAPES = (
     re.compile(r"gh[pousr]_[A-Za-z0-9]{30,}"),
     re.compile(r"sk-[A-Za-z0-9]{32,}"),
     re.compile(r"AIza[A-Za-z0-9_\-]{30,}"),
+    re.compile(r"AQ\.[A-Za-z0-9_\-]{30,}"),
 )
 
 # Values that are obviously placeholders. A scanner that cries wolf on a test

@@ -121,13 +121,33 @@ class TruncatedKeyTests(unittest.TestCase):
         self.assertTrue(det.incomplete)
         self.assertIn("truncated", det.reason)
 
+    def test_aq_auth_key_detected_as_gemini(self) -> None:
+        from providers.key_detect import application_plan
+
+        det = detect_api_key("AQ." + "A" * 50)   # 53 chars, new Google Auth format
+        self.assertEqual(det.provider_id, "gemini")
+        self.assertEqual(det.confidence, "certain")
+        self.assertEqual(det.kind, "gemini_live")
+        self.assertFalse(det.incomplete)
+        self.assertEqual(application_plan(det)["slot"], "gemini_api_key")
+
+    def test_truncated_aq_key_warns_and_stays_manual(self) -> None:
+        from providers.key_detect import application_plan
+
+        det = detect_api_key("AQ." + "A" * 20)   # e.g. the masked list display copied
+        self.assertEqual(det.provider_id, "gemini")
+        self.assertTrue(det.incomplete)
+        self.assertIn("truncated", det.reason)
+        self.assertEqual(application_plan(det)["slot"], "manual")
+
     def test_short_groq_hf_and_anthropic_flagged(self) -> None:
         self.assertTrue(detect_api_key("gsk_" + "a" * 10).incomplete)
         self.assertTrue(detect_api_key("hf_" + "a" * 5).incomplete)
         self.assertTrue(detect_api_key("sk-ant-" + "a" * 10).incomplete)
 
     def test_full_length_keys_not_incomplete(self) -> None:
-        for key in ("AIza" + "A" * 35, "gsk_" + "a" * 40, "hf_" + "a" * 34):
+        for key in ("AIza" + "A" * 35, "AQ." + "A" * 50, "gsk_" + "a" * 40,
+                    "hf_" + "a" * 34):
             self.assertFalse(detect_api_key(key).incomplete, key[:6])
 
     def test_too_short_to_recognise_stays_unknown(self) -> None:
@@ -141,6 +161,32 @@ class TruncatedKeyTests(unittest.TestCase):
         det = detect_api_key("gsk_" + "a" * 10)
         self.assertTrue(det.supported)
         self.assertEqual(application_plan(det)["slot"], "manual")
+
+
+class AuthKeyScrubTests(unittest.TestCase):
+    """New-format AQ. keys are scrubbed like AIza keys wherever secrets are masked."""
+
+    def test_crash_redact_covers_aq_keys(self):
+        from core.crash import redact
+
+        key = "AQ." + "Ab3-" * 12
+        self.assertNotIn(key, redact(f"failed with {key}"))
+
+    def test_reconnect_credential_scrub_covers_aq_keys(self):
+        from core.reconnect_policy import _CREDENTIAL
+
+        key = "AQ." + "Ab3-" * 12
+        out = _CREDENTIAL.sub("[redacted]", f"APIError: key {key} refused")
+        self.assertNotIn(key, out)
+
+    def test_ship_and_scan_shapes_cover_aq_keys(self):
+        from custom_jarvis.ship import _TOKEN_SHAPES
+        from scripts.deep_scan import SECRET_SHAPES
+
+        key = "AQ." + "aB3-" * 12
+        self.assertTrue(any(p.search(key) for p in _TOKEN_SHAPES))
+        self.assertTrue(any(p.search(key) for p, _label in SECRET_SHAPES))
+
 
 if __name__ == "__main__":
     unittest.main()
