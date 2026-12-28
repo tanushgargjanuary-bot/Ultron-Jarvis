@@ -181,6 +181,46 @@ class WrongSlotKeyTests(unittest.TestCase):
         self.assertEqual(self.emitted[0]["gemini_api_key"], "not-a-key-shape")
 
 
+class AqKeyTests(unittest.TestCase):
+    """New-format Google Auth keys (AQ.…): detected and routed like AIza
+    keys, never refused as another platform's, and a truncated paste warns
+    instead of routing."""
+
+    def setUp(self):
+        self.ov = ui.SetupOverlay()
+        self.ov.show()
+        APP.processEvents()
+        self.emitted = []
+        self.ov.done.connect(self.emitted.append)
+
+    def tearDown(self):
+        self.ov.close()
+        self.ov.deleteLater()
+
+    def test_aq_key_routes_from_paste_any_key_into_gemini_box(self):
+        key = "AQ." + "A" * 50
+        self.ov._any_key_input.setText(key)
+        APP.processEvents()
+        self.assertIn("Google Gemini", self.ov._any_hint.text())
+        self.ov._apply_any_key()
+        self.assertEqual(self.ov._key_input.text(), key)
+        self.assertIn("voice brain set", self.ov._any_hint.text())
+
+    def test_aq_key_in_gemini_box_submits(self):
+        key = "AQ." + "B" * 50
+        self.ov._key_input.setText(key)
+        self.ov._submit()
+        self.assertEqual(len(self.emitted), 1)
+        self.assertEqual(self.emitted[0]["gemini_api_key"], key)
+
+    def test_truncated_aq_key_warns_and_does_not_route(self):
+        self.ov._any_key_input.setText("AQ." + "A" * 20)
+        APP.processEvents()
+        self.assertIn("truncated", self.ov._any_hint.text())
+        self.ov._apply_any_key()
+        self.assertEqual(self.ov._key_input.text(), "")
+
+
 class KeyPreviewTests(unittest.TestCase):
     """Each key field shows first4…last4 + length (owner request), while
     the field itself keeps Password echo and its text is never altered."""
