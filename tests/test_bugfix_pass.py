@@ -356,12 +356,20 @@ class RestartTests(Sandboxed):
         captured = {}
 
         class FakeProcess:
-            @staticmethod
-            def startDetached(program, arguments, env, **kwargs):
-                captured["program"] = program
-                captured["arguments"] = list(arguments)
+            # Instance API: real QProcess has no environment slot on the
+            # static startDetached — passing one there is refused outright
+            # (the updater crash this fake used to hide). Environment and
+            # working directory are instance settings instead.
+            def setProcessEnvironment(self, env):
                 captured["scale"] = env.value("QT_SCALE_FACTOR")
                 captured["has_env"] = True
+
+            def setWorkingDirectory(self, directory):
+                captured["workingDirectory"] = directory
+
+            def startDetached(self, program, arguments=()):
+                captured["program"] = program
+                captured["arguments"] = list(arguments)
                 return True, 1234
 
         os.environ["QT_SCALE_FACTOR"] = "1.40"
@@ -384,8 +392,13 @@ class RestartTests(Sandboxed):
         import PyQt6.QtCore as QtCore
 
         class BrokenProcess:
-            @staticmethod
-            def startDetached(*_a, **_k):
+            def setProcessEnvironment(self, _env):
+                pass
+
+            def setWorkingDirectory(self, _directory):
+                pass
+
+            def startDetached(self, *_a, **_k):
                 return False, 0
 
         real = QtCore.QProcess
@@ -401,6 +414,78 @@ class RestartTests(Sandboxed):
         APP.processEvents()          # append_log crosses threads through a signal
         from tests.test_hud_fixes import type_all
         self.assertIn("Could not restart", type_all(w._log))
+
+    def test_restart_into_launches_the_new_copy_with_a_clean_env(self):
+        # The updater's handoff: same interpreter, the new folder's main.py,
+        # the new folder as working directory, and no inherited
+        # QT_SCALE_FACTOR. The static call this replaced passed the
+        # environment where the working directory belongs and real Qt
+        # refused it — the update downloaded fine but never restarted.
+        import PyQt6.QtCore as QtCore
+
+        captured = {}
+
+        class FakeProcess:
+            def setProcessEnvironment(self, env):
+                captured["scale"] = env.value("QT_SCALE_FACTOR")
+
+            def setWorkingDirectory(self, directory):
+                captured["workingDirectory"] = directory
+
+            def startDetached(self, program, arguments=()):
+                captured["program"] = program
+                captured["arguments"] = list(arguments)
+                return True, 4321
+
+        os.environ["QT_SCALE_FACTOR"] = "1.40"
+        real = QtCore.QProcess
+        QtCore.QProcess = FakeProcess
+        closed = []
+        try:
+            w = ui.MainWindow("face.png")
+            w.close = lambda: closed.append(True)
+            w._restart_into("some/new/folder")
+        finally:
+            QtCore.QProcess = real
+            os.environ.pop("QT_SCALE_FACTOR", None)
+
+        self.assertEqual(captured["program"], sys.executable)
+        launched = captured["arguments"][0].replace("\\", "/")
+        self.assertTrue(launched.endswith("some/new/folder/main.py"), launched)
+        self.assertEqual(captured["arguments"][1:], sys.argv[1:])
+        self.assertEqual(captured["workingDirectory"], str(Path("some/new/folder")))
+        self.assertFalse(captured["scale"],
+                         "QT_SCALE_FACTOR must not be inherited by the relaunch")
+        self.assertEqual(closed, [True])
+
+    def test_a_failed_restart_into_says_so_with_the_manual_fallback(self):
+        import PyQt6.QtCore as QtCore
+
+        class BrokenProcess:
+            def setProcessEnvironment(self, _env):
+                pass
+
+            def setWorkingDirectory(self, _directory):
+                pass
+
+            def startDetached(self, *_a, **_k):
+                return False, 0
+
+        real = QtCore.QProcess
+        QtCore.QProcess = BrokenProcess
+        closed = []
+        try:
+            w = ui.MainWindow("face.png")
+            w.close = lambda: closed.append(True)
+            w._restart_into("some/new/folder")
+        finally:
+            QtCore.QProcess = real
+        self.assertEqual(closed, [], "a failed relaunch must not close the app")
+        APP.processEvents()          # append_log crosses threads through a signal
+        from tests.test_hud_fixes import type_all
+        log = type_all(w._log)
+        self.assertIn("Could not restart into the new copy", log)
+        self.assertIn("run.ps1", log)
 
 
 # ── the first-run screen ────────────────────────────────────────────────────

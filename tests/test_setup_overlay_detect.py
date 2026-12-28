@@ -141,5 +141,45 @@ class ReopenedSetupTests(unittest.TestCase):
         self.assertIn("same key Google just refused", self.ov._error.text())
 
 
+class WrongSlotKeyTests(unittest.TestCase):
+    """A key shaped like another platform's, sitting in the GEMINI LIVE box,
+    is refused at submit by name — however correct or unexpired it is, it
+    cannot open the voice session, and saving it loops Google's refusal."""
+
+    def setUp(self):
+        self.ov = ui.SetupOverlay()
+        self.ov.show()
+        APP.processEvents()
+        self.emitted = []
+        self.ov.done.connect(self.emitted.append)
+
+    def tearDown(self):
+        self.ov.close()
+        self.ov.deleteLater()
+
+    def test_groq_shaped_key_in_gemini_box_is_refused_by_name(self):
+        self.ov._key_input.setText("gsk_" + "z" * 40)
+        self.ov._submit()
+        self.assertEqual(self.emitted, [])
+        self.assertIn("Groq", self.ov._error.text())
+        self.assertIn("provider row", self.ov._error.text())
+        self.assertTrue(self.ov._key_bad)
+
+    def test_gemini_shaped_key_submits(self):
+        key = "AIza" + "A" * 35
+        self.ov._key_input.setText(key)
+        self.ov._submit()
+        self.assertEqual(len(self.emitted), 1)
+        self.assertEqual(self.emitted[0]["gemini_api_key"], key)
+
+    def test_unrecognised_shape_is_not_blocked_locally(self):
+        # Format detection must never false-block: an unrecognised shape goes
+        # through and Google arbitrates, exactly as before this guard.
+        self.ov._key_input.setText("not-a-key-shape")
+        self.ov._submit()
+        self.assertEqual(len(self.emitted), 1)
+        self.assertEqual(self.emitted[0]["gemini_api_key"], "not-a-key-shape")
+
+
 if __name__ == "__main__":
     unittest.main()
