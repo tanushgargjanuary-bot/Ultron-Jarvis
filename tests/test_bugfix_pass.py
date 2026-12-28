@@ -422,7 +422,9 @@ class RestartTests(Sandboxed):
 
             argv = captured["argv"]
             self.assertEqual(argv[0], sys.executable)
-            self.assertTrue(argv[1].endswith("restart_handoff.py"), argv)
+            self.assertEqual(argv[1], "-S")  # handoff skips site initialisation
+            self.assertTrue(argv[2].endswith("restart_handoff.py"), argv)
+            self.assertEqual(argv[argv.index("--wait-pid") + 1], str(os.getpid()))
             self.assertEqual(argv[argv.index("--main") + 1],
                              str(new_dir / "main.py"))
             self.assertEqual(argv[argv.index("--cwd") + 1], str(new_dir))
@@ -459,6 +461,30 @@ class RestartTests(Sandboxed):
         log = type_all(w._log)
         self.assertIn("Could not restart into the new copy", log)
         self.assertIn("run.ps1", log)
+
+
+class StartupMarkTests(Sandboxed):
+    """_startup_mark logs elapsed seconds and can never break a launch."""
+
+    def test_startup_mark_logs_elapsed_and_never_raises(self):
+        import main as app_main
+
+        lines = []
+
+        class FakeUI:
+            def write_log(self, text):
+                lines.append(text)
+
+        app_main._startup_mark(FakeUI(), "window shown")
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("SYS: startup — window shown in "))
+        self.assertTrue(lines[0].endswith("s"))
+
+        class BrokenUI:
+            def write_log(self, text):
+                raise RuntimeError("boom")
+
+        app_main._startup_mark(BrokenUI(), "window shown")  # must not raise
 
 
 # ── the first-run screen ────────────────────────────────────────────────────

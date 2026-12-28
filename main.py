@@ -10,6 +10,11 @@ imports sit after those early steps on purpose (see `ruff.toml`).
 
 import platform as _platform
 import subprocess as _subprocess
+import time as _time
+
+# Startup timing: stamped before the heavy imports below, so the Activity
+# Log can say where launch time goes (see _startup_mark).
+_STARTED_AT = _time.perf_counter()
 
 # ── Nuclear: force CREATE_NO_WINDOW on EVERY subprocess call on Windows ───────
 # This patches Popen itself, so no per-file flag is needed anywhere.
@@ -3151,6 +3156,7 @@ class JarvisLive:
         self._hold(asyncio.create_task(self._process_watch_loop()), "process-watch")
         self._hold(asyncio.create_task(self._start_freeze_watch()), "freeze-watch")
 
+        _startup_pending = True   # first live connect gets a timing mark
         while True:
             try:
                 self._ensure_executor()
@@ -3238,6 +3244,9 @@ class JarvisLive:
                     self._interrupted          = False
 
                     print("[JARVIS] Connected.")
+                    if _startup_pending:
+                        _startup_pending = False
+                        _startup_mark(self.ui, "live connected")
                     # A session that reached this point connected: the failure
                     # streak starts again from zero, so the next drop is a
                     # first drop (told to the user, backed off gently) rather
@@ -3543,6 +3552,20 @@ def _boot_guard(step: str) -> None:
         failures.note("main.boot_guard", error)
 
 
+def _startup_mark(ui, label: str) -> None:
+    """One Activity Log line: seconds from process start to `label`.
+
+    Diagnostic only — the next slow launch on the owner's machine says
+    whether the time went to imports, the window, the key wait, or the
+    Live connect, instead of guessing. Never allowed to break startup.
+    """
+    try:
+        elapsed = time.perf_counter() - _STARTED_AT
+        ui.write_log(f"SYS: startup — {label} in {elapsed:.1f}s")
+    except Exception as exc:  # noqa: BLE001 — timing must never break a launch
+        print(f"[startup] {label} (mark failed: {exc})")
+
+
 def main():
     """Start the program: show the window, run the assistant on a background thread, and give the main
     thread to Qt until the window closes.
@@ -3552,13 +3575,16 @@ def main():
     start that went like this (`core/boot_guard.py`).
     """
     ui = JarvisUI("face.png")
+    _startup_mark(ui, "window shown")
     # A change Ultron made to its own code is trusted once this start has lasted, or ended normally.
     _boot_guard("arm")
 
     def runner():
         try:
             ui.wait_for_api_key()
+            _startup_mark(ui, "key ready / setup done")
             jarvis = JarvisLive(ui)
+            _startup_mark(ui, "assistant built")
             try:
                 asyncio.run(jarvis.run())
             except KeyboardInterrupt:

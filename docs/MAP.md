@@ -35,7 +35,7 @@ edit the module docstring instead and run it again.
 | `custom_gate.py` | 165 | Human-only, fail-closed action gate for both MARK voice engines. | test_architecture_boundaries, test_batch_gate, test_display_text, test_gate_holds_input, test_mark_integration, test_policy |
 | `digest.py` | 221 | core/digest.py — the daily digest: it tells you, and it does nothing else. | test_background_loops, test_crash, test_plugins_bundle, test_proof_gate, test_self_change, test_suite_assistant |
 | `display_text.py` | 93 | core/display_text.py — text that is shown to the owner for a decision, shown as it is. | test_display_text |
-| `echo.py` | 289 | Telling the user's voice apart from our own coming back through the speakers. | test_hybrid_ipc, test_live_transport, test_workflow_hygiene |
+| `echo.py` | 289 | Telling the user's voice apart from our own coming back through the speakers. | test_hybrid_ipc, test_live_transport, test_setup_overlay_detect, test_workflow_hygiene |
 | `evolution_rubrics.py` | 99 | Dynamic rubric generation and multi-paradigm architecture tournament for Ultron. | test_evolution_rubrics |
 | `expression.py` | 293 | core/expression.py — what the face is feeling, as numbers. | test_expression, test_launchers, test_plugins_bundle, test_upstream_sync |
 | `failures.py` | 130 | Where a failure goes when nothing can be done about it. | test_background_loops, test_child_output, test_computer_capability, test_config_safety, test_crash, test_dispatch_smoke, test_file_controller_hardening, test_gemini_resilience, test_health_center, test_hybrid_ipc, test_installer, test_leaf_generations, test_memory_safety, test_native_watch, test_providers_panel_reports, test_self_change, test_suite_assistant, test_tool_contract, test_tool_gateway, test_triggers, test_tts_fallback, test_video_player, test_wake_word |
@@ -231,7 +231,7 @@ edit the module docstring instead and run it again.
 | `config_manager.py` | 1,060 | Settings and keys: the one module that reads and writes `config/api_keys.json`. | test_atomic_file, test_bugfix_pass, test_config_safety, test_curriculum, test_edge_cases, test_file_controller_hardening, test_gemini_resilience, test_hud_fixes, test_local_fallback, test_mark_integration, test_native_watch, test_persona_switch_settings, test_philosophy, test_providers_panel_reports, test_providers_panel_threads, test_runtime_files_ignored, test_shipping, test_suite_assistant, test_triggers, test_ui_settings_writes, test_verify_script |
 | `memory_manager.py` | 802 | The long-term memory: what the user has asked Ultron to remember. | test_atomic_file, test_edge_cases, test_memory_changes, test_memory_safety, test_proof_gate, test_runtime_files_ignored, test_session_memory_search, test_suite_assistant, test_suite_safety, test_unified_undo, test_verify_script |
 
-## `scripts/` — 33 modules, 11,365 lines
+## `scripts/` — 33 modules, 11,446 lines
 
 | Module | Lines | What it is | Test |
 |---|---|---|---|
@@ -256,7 +256,7 @@ edit the module docstring instead and run it again.
 | `migrate_legacy.py` | 290 | scripts/migrate_legacy.py — carry a previous install's data into Ultron. | test_migrate_legacy |
 | `pr_readiness.py` | 256 | Audit one PR's promotion readiness; never merge or guess. | test_pr_readiness |
 | `proof_gate.py` | 3,038 | PROOF GATE — does the claim hold, end to end, on this machine? | test_ast_guardian_bypasses, test_background_loops, test_glossary, test_proof_gate, test_self_change, test_suite_safety, test_tool_usage_loop, test_ui_bridge, test_workflow_hygiene |
-| `restart_handoff.py` | 111 | scripts/restart_handoff.py — the detached launcher behind an update restart. | test_bugfix_pass, test_updater |
+| `restart_handoff.py` | 192 | scripts/restart_handoff.py — the detached launcher behind an update restart. | test_bugfix_pass, test_updater |
 | `run_test_shard.py` | 79 | Run one deterministic, module-isolated shard of the unittest suite. | test_test_sharding |
 | `stress_custom.py` | 200 | Reproducible local repair stress checks; no real model/provider calls. | — |
 | `upstream_sync.py` | 982 | Compare upstream Mark with Ultron and say, in plain words, what moved and what needs a decision. | test_glossary, test_upstream_sync |
@@ -269,7 +269,7 @@ edit the module docstring instead and run it again.
 | `verify_display.py` | 162 | Does the window actually draw? Render it and look at the pixels. | test_suite_algorithms |
 | `verify_windows.py` | 386 | What only real Windows can answer, asked on real Windows. | test_suite_algorithms, test_ui_bridge |
 
-## `tests/` — 157 modules, 41,516 lines
+## `tests/` — 157 modules, 41,622 lines
 
 | Module | Lines | What it is | Test |
 |---|---|---|---|
@@ -294,7 +294,7 @@ edit the module docstring instead and run it again.
 | `test_boot_guard.py` | 739 | A change Ultron made to its own code has to survive a start, or it is put back. | — |
 | `test_bootstrap.py` | 410 | tests/test_bootstrap.py — the double-click path. | test_bootstrap, test_suite_safety |
 | `test_branch_report.py` | 53 | Tests for the branch report: parsing, grouping, and the shallow-clone note. | — |
-| `test_bugfix_pass.py` | 691 | tests/test_bugfix_pass.py — defects found by reading the code, not by looking. | test_bugfix_pass |
+| `test_bugfix_pass.py` | 717 | tests/test_bugfix_pass.py — defects found by reading the code, not by looking. | test_bugfix_pass |
 | `test_capability_guide.py` | 97 | Routing checks for the capability guide. | — |
 | `test_check_install.py` | 141 | tests/test_check_install.py — the check that says whether requirements.txt really installed. | test_check_install |
 | `test_child_output.py` | 230 | A background program's output is logged, not thrown away. | — |
@@ -392,7 +392,7 @@ edit the module docstring instead and run it again.
 | `test_self_modify_gate.py` | 91 | `self_modify` and `system_prompt`: the two tools that change the assistant itself. | — |
 | `test_selfimprove.py` | 293 | tests/test_selfimprove.py — does the improvement loop only keep real gains? | test_selfimprove |
 | `test_session_memory_search.py` | 67 | Recall saved session summaries through the existing memory search path. | — |
-| `test_setup_overlay_detect.py` | 185 | Setup overlay: paste-any-key detection wiring (ui.SetupOverlay). | — |
+| `test_setup_overlay_detect.py` | 223 | Setup overlay: paste-any-key detection wiring (ui.SetupOverlay). | — |
 | `test_shipping.py` | 539 | tests/test_shipping.py — shipping to GitHub and updating from it, for real. | test_shipping |
 | `test_sidecar.py` | 155 | tests/test_sidecar.py — the compiled part must never be a hard requirement. | test_sidecar |
 | `test_situation.py` | 210 | tests/test_situation.py - what the assistant knows about the machine. | test_situation |
@@ -420,7 +420,7 @@ edit the module docstring instead and run it again.
 | `test_ui_tree.py` | 297 | tests/test_ui_tree.py — the snapshot model, without an operating system. | test_ui_tree |
 | `test_unified_undo.py` | 632 | Tests for Issue #5: one unified `undo` command across all write tools and plugins. | — |
 | `test_update_releases.py` | 161 | Offline tests for release-manifest verification and local update-channel policy. | — |
-| `test_updater.py` | 280 | Offline tests for core/updater.py — GitHub is faked, the filesystem is real. | test_updater |
+| `test_updater.py` | 322 | Offline tests for core/updater.py — GitHub is faked, the filesystem is real. | test_updater |
 | `test_upstream_sync.py` | 1,659 | `scripts/upstream_sync.py`: it says truthfully what upstream Mark changed, and it changes nothing. | — |
 | `test_verify_atspi.py` | 59 | Privacy and availability tests for the read-only AT-SPI diagnostic. | — |
 | `test_verify_script.py` | 247 | `scripts/verify.py`: it catches what the suite leaves behind, and it does only its job. | — |

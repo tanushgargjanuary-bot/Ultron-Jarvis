@@ -9,6 +9,12 @@
 # without leaving a file (see the comments in main.py). Moving those imports
 # would change startup behaviour, so this file is exempt from E402 instead of
 # pretending the imports can move to the top.
+#
+# ui.py is exempt for the mirror reason: QT_LOGGING_RULES must be set in the
+# environment before Qt is imported (afterwards the ffmpeg banner leaks), and
+# the Qt Multimedia names are defined lazily for startup speed. Its imports
+# deliberately sit after those statements.
 
 [lint.per-file-ignores]
 "main.py" = ["E402"]
+"ui.py" = ["E402"]
