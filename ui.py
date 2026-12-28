@@ -7587,6 +7587,30 @@ class MainWindow(QMainWindow):
         polish_button_tips(ov)
         self._customize_overlay = ov
 
+    def _spawn_detached(self, argv, cwd, env):
+        """Start `argv` as a detached child and keep the handle.
+
+        A relaunched Ultron must outlive this process, so the child goes out
+        detached (detached/new process group on Windows, own session
+        elsewhere) with an explicit environment and working directory. This
+        goes through stdlib subprocess, not QProcess: Qt's static
+        startDetached has no environment slot in this PyQt6 build (the
+        round-15 crash), and Popen's (argv, cwd=, env=) shape is the same on
+        every platform. The handle is kept on self so the child's exit is
+        never reported into a closing interpreter.
+        """
+        kwargs = {"env": env}
+        if cwd:
+            kwargs["cwd"] = str(cwd)
+        if sys.platform == "win32":
+            kwargs["creationflags"] = (
+                subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP)
+        else:
+            kwargs["start_new_session"] = True
+        proc = subprocess.Popen(argv, **kwargs)
+        self._relaunched_proc = proc
+        return proc
+
     def _restart_app(self):
         """Relaunch so a new interface scale takes effect.
 
@@ -7595,34 +7619,22 @@ class MainWindow(QMainWindow):
         starting it for the user is better than telling them to close the window
         and double-click run.bat.
         """
+        env = dict(os.environ)
+        # The relaunch inherits this process's environment, and _apply_ui_scale
+        # set QT_SCALE_FACTOR in it at start-up. Without removing it the child
+        # sees the variable already set, decides it is "too late or the user's
+        # choice", keeps the OLD scale — and the button restarts the app to no
+        # effect at all. Measured, not assumed: this is the whole feature.
+        env.pop("QT_SCALE_FACTOR", None)
         try:
-            from PyQt6.QtCore import QProcess, QProcessEnvironment
-            env = QProcessEnvironment.systemEnvironment()
-            # The relaunch inherits this process's environment, and _apply_ui_scale
-            # set QT_SCALE_FACTOR in it at start-up. Without removing it the child
-            # sees the variable already set, decides it is "too late or the user's
-            # choice", keeps the OLD scale — and the button restarts the app to no
-            # effect at all. Measured, not assumed: this is the whole feature.
-            env.remove("QT_SCALE_FACTOR")
-            # Instance API, not the static overload: this PyQt6 build's static
-            # startDetached takes (program, arguments, workingDirectory) —
-            # an environment passed positionally there is refused outright
-            # ("argument 3 has unexpected type 'QProcessEnvironment'"), which
-            # is what killed the updater's restart on a real machine. The
-            # instance form carries environment and working directory as
-            # settings, so both survive.
-            proc = QProcess()
-            proc.setProcessEnvironment(env)
-            try:
-                proc.setWorkingDirectory(str(Path(sys.argv[0]).resolve().parent))
-            except Exception as exc:
-                print(f"restart working directory unavailable ({exc})")
-            ok, _pid = proc.startDetached(sys.executable, sys.argv)
+            cwd = str(Path(sys.argv[0]).resolve().parent)
         except Exception as exc:
+            print(f"restart working directory unavailable ({exc})")
+            cwd = None
+        try:
+            self._spawn_detached([sys.executable, *sys.argv], cwd, env)
+        except Exception as exc:  # noqa: BLE001 — reported in the log, window stays open
             self._log.append_log(f"ERR: Could not restart — {exc}. Close and reopen.")
-            return
-        if not ok:
-            self._log.append_log("ERR: Could not restart — close it and open it again.")
             return
         self.close()
 
@@ -7770,30 +7782,41 @@ class MainWindow(QMainWindow):
         on carries the dependencies, so the new copy starts without waiting for
         its own first-run install. If a future update adds a package, the log
         line below says to run the new folder's run.ps1 once.
+
+        The launch itself is delegated to the new copy's
+        scripts/restart_handoff.py — a tiny detached program whose only job
+        is starting the new copy and logging the outcome. That is the
+        portable-app version of how installed apps restart: a separate
+        updater process does the launching, so this window never has to exec
+        its replacement itself, and a failed handoff leaves a log line in
+        the new folder instead of silence.
         """
         new_dir = Path(str(new_dir))
+        env = dict(os.environ)
+        env.pop("QT_SCALE_FACTOR", None)   # same reason as _restart_app
+        handoff = new_dir / "scripts" / "restart_handoff.py"
+        if handoff.is_file():
+            argv = [sys.executable, str(handoff),
+                    "--cwd", str(new_dir),
+                    "--log", str(new_dir / "logs" / "restart-handoff.log"),
+                    "--exe", sys.executable,
+                    "--main", str(new_dir / "main.py"),
+                    "--grace", "1.0",
+                    "--", *sys.argv[1:]]
+        else:
+            # A staged copy without the handoff script: launch it directly.
+            argv = [sys.executable, str(new_dir / "main.py"), *sys.argv[1:]]
         try:
-            from PyQt6.QtCore import QProcess, QProcessEnvironment
-            env = QProcessEnvironment.systemEnvironment()
-            env.remove("QT_SCALE_FACTOR")   # same reason as _restart_app
-            args = [str(new_dir / "main.py"), *sys.argv[1:]]
-            proc = QProcess()
-            proc.setProcessEnvironment(env)
-            proc.setWorkingDirectory(str(new_dir))
-            ok, _pid = proc.startDetached(sys.executable, args)
+            self._spawn_detached(argv, new_dir, env)
         except Exception as exc:  # noqa: BLE001 — reported in the log with the manual fallback
             self._log.append_log(
                 f"ERR: Could not restart into the new copy — {exc}. "
                 f"Open {new_dir} and run run.ps1.")
             return
-        if not ok:
-            self._log.append_log(
-                f"ERR: Could not restart into the new copy. "
-                f"Open {new_dir} and run run.ps1.")
-            return
         self._log.append_log(
-            "SYS: Restarting into the updated copy… (if it complains about "
-            "packages, close it and run the new folder's run.ps1 once)")
+            "SYS: Restarting into the updated copy… (if nothing opens in a "
+            "few seconds, open the new folder and run run.ps1; the handoff "
+            "log is logs/restart-handoff.log there)")
         self.close()
 
     def _preview_ui_color(self, hex_color: str):
