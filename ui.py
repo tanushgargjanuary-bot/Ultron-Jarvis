@@ -129,7 +129,7 @@ class C:
     BORDER_B  = "#1a5c7a"
     BORDER_A  = "#0f4060"
     PRI       = "#00d4ff"
-    PRI_DIM   = "#007a99"
+    PRI_DIM   = "#0094b9"
     PRI_GHO   = "#001f2e"
     ACC       = "#ff6b00"
     ACC2      = "#ffcc00"
@@ -138,7 +138,7 @@ class C:
     RED       = "#ff3355"
     MUTED_C   = "#ff3366"
     TEXT      = "#8ffcff"
-    TEXT_DIM  = "#3a8a9a"
+    TEXT_DIM  = "#46a6b9"
     TEXT_MED  = "#5ab8cc"
     WHITE     = "#d8f8ff"
     DARK      = "#000d14"
@@ -354,11 +354,11 @@ class MetricBar(QWidget):
             p.setBrush(QBrush(bar_col))
             p.drawRoundedRect(QRectF(bar_x, bar_y, fill_w, bar_h), 2, 2)
 
-        p.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        p.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
         p.setPen(QPen(qcol(C.TEXT_DIM), 1))
         p.drawText(QRectF(8, 5, 50, 14), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self._label)
 
-        p.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
+        p.setFont(QFont("Courier New", 10, QFont.Weight.Bold))
         p.setPen(QPen(bar_col if self._text != "--" else qcol(C.TEXT_DIM), 1))
         p.drawText(QRectF(0, 4, W - 6, 16), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, self._text)
 
@@ -381,7 +381,7 @@ class LogWidget(QTextEdit):
         # without bound — keeps memory flat and every insert cheap. Oldest
         # lines drop off the top automatically.
         self.document().setMaximumBlockCount(600)
-        self.setFont(QFont("Courier New", 9))
+        self.setFont(QFont("Courier New", 10))
         self.setStyleSheet(f"""
             QTextEdit {{
                 background: {C.PANEL};
@@ -728,12 +728,12 @@ class _DropCanvas(QWidget):
         p.drawLine(QPointF(cx - 8, cy - 6), QPointF(cx, cy - 14))
         p.drawLine(QPointF(cx + 8, cy - 6), QPointF(cx, cy - 14))
         p.drawLine(QPointF(cx - 14, cy + 4), QPointF(cx + 14, cy + 4))
-        p.setFont(QFont("Courier New", 8))
+        p.setFont(QFont("Courier New", 9))
         p.setPen(QPen(qcol(C.PRI_DIM if not hover else C.TEXT), 1))
         p.drawText(QRectF(0, cy + 8, W, 16), Qt.AlignmentFlag.AlignCenter,
                    "Drop a file or folder  or  Click to Browse")
         p.setFont(QFont("Courier New", 8))
-        p.setPen(QPen(qcol("#1a4a5a"), 1))
+        p.setPen(QPen(qcol(C.TEXT_DIM), 1))
         p.drawText(QRectF(0, cy + 24, W, 14), Qt.AlignmentFlag.AlignCenter,
                    "Images · Video · Audio · PDF · Docs · Code · Project folders")
 
@@ -743,7 +743,7 @@ class _DropCanvas(QWidget):
         p.setFont(QFont("Courier New", 20))
         p.setPen(QPen(qcol(C.PRI), 1))
         p.drawText(QRectF(0, cy - 24, W, 32), Qt.AlignmentFlag.AlignCenter, "⬇")
-        p.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        p.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
         p.setPen(QPen(qcol(C.PRI), 1))
         p.drawText(QRectF(0, cy + 12, W, 16), Qt.AlignmentFlag.AlignCenter, "Release to load")
 
@@ -774,7 +774,7 @@ class _DropCanvas(QWidget):
         tx = block_x + block_w + 6
         tw = W - tx - 38
 
-        p.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        p.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
         p.setPen(QPen(qcol(C.WHITE), 1))
         name = path.name if len(path.name) <= 34 else path.name[:31] + "..."
         p.drawText(QRectF(tx, H * 0.18, tw, 16),
@@ -787,13 +787,13 @@ class _DropCanvas(QWidget):
                    f"{ext_str}  ·  {size_str}")
 
         p.setFont(QFont("Courier New", 8))
-        p.setPen(QPen(qcol("#1e5c6a"), 1))
+        p.setPen(QPen(qcol(C.TEXT_DIM), 1))
         par = str(path.parent)
         if len(par) > 42: par = "…" + par[-41:]
         p.drawText(QRectF(tx, H * 0.18 + 34, tw, 12),
                    Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, par)
 
-        p.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
+        p.setFont(QFont("Courier New", 10, QFont.Weight.Bold))
         p.setPen(QPen(qcol(C.RED, 180), 1))
         p.drawText(QRectF(W - 34, 0, 28, H), Qt.AlignmentFlag.AlignCenter, "✕")
 
@@ -831,13 +831,13 @@ class _CameraPreview(QWidget):
 
         hdr = QHBoxLayout()
         title = QLabel("◈  VISUAL INPUT")
-        title.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        title.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
         title.setStyleSheet(f"color: {C.PRI}; background: transparent;")
         hdr.addWidget(title)
         hdr.addStretch()
         close_btn = QPushButton("✕")
         close_btn.setFixedSize(16, 16)
-        close_btn.setFont(QFont("Courier New", 8))
+        close_btn.setFont(QFont("Courier New", 9))
         close_btn.setStyleSheet(
             f"color: {C.TEXT_DIM}; background: transparent; border: none;"
         )
@@ -920,7 +920,7 @@ class SetupOverlay(QWidget):
         layout.setContentsMargins(26, 18, 26, 18)
         layout.setSpacing(6)
 
-        def _lbl(txt, font_size=9, bold=False, color=C.PRI,
+        def _lbl(txt, font_size=10, bold=False, color=C.PRI,
                  align=Qt.AlignmentFlag.AlignCenter):
             w = QLabel(txt)
             w.setAlignment(align)
@@ -991,7 +991,7 @@ class SetupOverlay(QWidget):
 
         self._catalog = self._load_catalog()
         self._svc_combo = QComboBox()
-        self._svc_combo.setFont(QFont("Courier New", 9))
+        self._svc_combo.setFont(QFont("Courier New", 10))
         self._svc_combo.setFixedHeight(28)
         # Styled explicitly: an unstyled combo comes out light grey in the middle
         # of a dark HUD, which reads as somebody else's dialog.
@@ -1036,7 +1036,7 @@ class SetupOverlay(QWidget):
         add_row = QHBoxLayout(); add_row.setSpacing(6)
         add_btn = QPushButton("＋  ADD PROVIDER")
         add_btn.setFixedHeight(28)
-        add_btn.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        add_btn.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
         add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         add_btn.setStyleSheet(_pri_btn_qss())
         add_btn.clicked.connect(self._add_provider)
@@ -1059,7 +1059,7 @@ class SetupOverlay(QWidget):
         self._os_btns: dict[str, QPushButton] = {}
         for key, label in [("windows", "⊞  Windows"), ("mac", "  macOS"), ("linux", "🐧  Linux")]:
             btn = QPushButton(label)
-            btn.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
+            btn.setFont(QFont("Courier New", 10, QFont.Weight.Bold))
             btn.setFixedHeight(30)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.clicked.connect(lambda _, k=key: self._sel_os_btn(k))
@@ -1318,13 +1318,13 @@ class SetupOverlay(QWidget):
             box.setContentsMargins(0, 0, 0, 0)
             box.setSpacing(6)
             name = QLabel(f"  ✓  {row['label']}  ·  {row['model']}")
-            name.setFont(QFont("Courier New", 8))
+            name.setFont(QFont("Courier New", 9))
             name.setStyleSheet(f"color: {C.GREEN}; background: transparent;")
             box.addWidget(name)
             box.addStretch()
             kill = QPushButton("✕")
             kill.setFixedSize(20, 18)
-            kill.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+            kill.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
             kill.setCursor(Qt.CursorShape.PointingHandCursor)
             kill.setStyleSheet(f"""
                 QPushButton {{ background: transparent; color: {C.TEXT_DIM};
@@ -1577,7 +1577,7 @@ class CustomizeOverlay(QWidget):
             b = QPushButton(_v)
             b.setCheckable(True)
             b.setFixedHeight(28)
-            b.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+            b.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(lambda _=False, name=_v: self._on_voice_pick(name))
             self._voice_btns[_v] = b
@@ -1635,7 +1635,7 @@ class CustomizeOverlay(QWidget):
             b = QPushButton(f"{_pct}%")
             b.setCheckable(True)
             b.setFixedHeight(26)
-            b.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+            b.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(lambda _=False, val=_v: self._on_scale_pick(val))
             self._scale_btns[_v] = b
@@ -1645,7 +1645,7 @@ class CustomizeOverlay(QWidget):
         restart_row = QHBoxLayout(); restart_row.setSpacing(6)
         self._restart_btn = QPushButton("⟲  RESTART TO APPLY")
         self._restart_btn.setFixedHeight(26)
-        self._restart_btn.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        self._restart_btn.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
         self._restart_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._restart_btn.setStyleSheet(f"""
             QPushButton {{
@@ -1660,7 +1660,7 @@ class CustomizeOverlay(QWidget):
         self._auto_btn = QPushButton("AUTO")
         self._auto_btn.setFixedSize(52, 26)
         self._auto_btn.setToolTip("Let the screen decide (Ctrl+0)")
-        self._auto_btn.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        self._auto_btn.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
         self._auto_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._auto_btn.setCheckable(True)
         self._auto_btn.setStyleSheet(f"""
@@ -1712,7 +1712,7 @@ class CustomizeOverlay(QWidget):
         clr_hdr.addStretch()
         df_btn = QPushButton("DEFAULT")
         df_btn.setFixedSize(64, 20)
-        df_btn.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        df_btn.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
         df_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         df_btn.setStyleSheet(_ghost_btn_qss())
         df_btn.clicked.connect(lambda: self._choose_theme("classic_cyan"))
@@ -1743,7 +1743,7 @@ class CustomizeOverlay(QWidget):
 
         save_btn = QPushButton("▸  APPLY CHANGES")
         save_btn.setFixedHeight(34)
-        save_btn.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
+        save_btn.setFont(QFont("Courier New", 10, QFont.Weight.Bold))
         save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         save_btn.setStyleSheet(_pri_btn_qss())
         save_btn.clicked.connect(self._save)
@@ -1751,7 +1751,7 @@ class CustomizeOverlay(QWidget):
 
         cancel_btn = QPushButton("CANCEL")
         cancel_btn.setFixedHeight(34)
-        cancel_btn.setFont(QFont("Courier New", 9))
+        cancel_btn.setFont(QFont("Courier New", 10))
         cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         cancel_btn.setStyleSheet(_ghost_btn_qss())
         cancel_btn.clicked.connect(self._cancel)
@@ -1964,12 +1964,12 @@ class ToolsOverlay(QWidget):
         lay.addWidget(header)
 
         self._count = QLabel("reading the tool list…")
-        self._count.setFont(QFont("Courier New", 8))
+        self._count.setFont(QFont("Courier New", 9))
         self._count.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
         lay.addWidget(self._count)
 
         self._tabs = QTabWidget()
-        self._tabs.setFont(QFont("Courier New", 8))
+        self._tabs.setFont(QFont("Courier New", 9))
         self._tabs.setStyleSheet(f"""
             QTabWidget::pane {{ border: 1px solid {C.BORDER}; }}
             QTabBar::tab {{
@@ -1982,7 +1982,7 @@ class ToolsOverlay(QWidget):
 
         health_btn = QPushButton("▸  RUN HEALTH CHECK")
         health_btn.setFixedHeight(30)
-        health_btn.setFont(QFont("Courier New", 9))
+        health_btn.setFont(QFont("Courier New", 10))
         health_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         health_btn.setStyleSheet(f"""
             QPushButton {{
@@ -1998,7 +1998,7 @@ class ToolsOverlay(QWidget):
 
         close_btn = QPushButton("CLOSE")
         close_btn.setFixedHeight(30)
-        close_btn.setFont(QFont("Courier New", 9))
+        close_btn.setFont(QFont("Courier New", 10))
         close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         close_btn.setStyleSheet(f"""
             QPushButton {{
@@ -2072,7 +2072,7 @@ class ToolsOverlay(QWidget):
         for entry in entries:
             row = QLabel(entry.line())
             row.setWordWrap(True)
-            row.setFont(QFont("Courier New", 8))
+            row.setFont(QFont("Courier New", 9))
             colour = C.TEXT_MED if entry.available else C.TEXT_DIM
             if entry.kind == "bridge":
                 colour = C.PRI if entry.available else C.TEXT_DIM
@@ -2113,7 +2113,7 @@ class PluginManagerOverlay(QWidget):
 
         if not plugins:
             empty = QLabel("No plugins found in /plugins.")
-            empty.setFont(QFont("Courier New", 8))
+            empty.setFont(QFont("Courier New", 9))
             empty.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
             lay.addWidget(empty)
 
@@ -2123,7 +2123,7 @@ class PluginManagerOverlay(QWidget):
         lay.addSpacing(4)
         close_btn = QPushButton("CLOSE")
         close_btn.setFixedHeight(30)
-        close_btn.setFont(QFont("Courier New", 9))
+        close_btn.setFont(QFont("Courier New", 10))
         close_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         close_btn.setStyleSheet(_ghost_btn_qss())
         close_btn.clicked.connect(self.hide)
