@@ -128,6 +128,7 @@ class RoundTrip(Base):
 
     def test_the_ledger_lives_beside_the_service_state(self):
         self.tool("record_prediction", claim="x", confidence=0.5)
+        self.service.metacog.flush()  # batched writes land on flush/timer/exit
         self.assertTrue((self.base / "state" / "metacog.json").exists())
 
     def test_a_lesson_can_be_recalled(self):

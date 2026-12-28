@@ -1,6 +1,6 @@
 # Capability awareness
 
-> **Verification status: NOT TESTED.** The capability guide and repository scout have not been run in Jarvis or through the project's test suite. The checks in `tests/test_capability_guide.py` are present but unexecuted in the current environment.
+> **Verification status: suite-tested.** The checks in `tests/test_capability_guide.py` run in the project's test suite and pass in CI. Running the guide live inside the running app remains an owner-machine check.
 
 ## What this change adds
 

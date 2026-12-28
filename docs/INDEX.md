@@ -25,6 +25,9 @@ Ultron's source is split by responsibility. This page groups guides by task; the
 | [`../ARCHITECTURE.md`](../ARCHITECTURE.md) | Developers | System layers, one request end-to-end, and extension points |
 | [`../DECISIONS.md`](../DECISIONS.md) | Anyone proposing a change | Owner decisions and where they are enforced |
 | [`../GATEKEEPERS.md`](../GATEKEEPERS.md) | Anyone making a claim | What is proven, partial, missing, or machine-dependent |
+| [`../CHANGELOG.md`](../CHANGELOG.md) | Everyone | Release history and notable changes by build |
+| [`../CONTRIBUTING.md`](../CONTRIBUTING.md) | Contributors | How to propose and land a change |
+| [`../SECURITY.md`](../SECURITY.md) | Anyone | How to report a security problem responsibly |
 
 **Recommended order for a code change:** workspace report → working philosophy → agent rules → decisions → architecture → target module and tests → relevant gatekeepers.
 
@@ -33,6 +36,8 @@ Ultron's source is split by responsibility. This page groups guides by task; the
 | Guide | Subject |
 |---|---|
 | [`CAPABILITIES.md`](CAPABILITIES.md) | Candidate capabilities that are designed but not necessarily built |
+| [`CAPABILITY_MATRIX.md`](CAPABILITY_MATRIX.md) | Capability inventory audited against `main` at a dated baseline; an inventory, not a working-claims list |
+| [`LOCAL_MODEL_DISCOVERY.md`](LOCAL_MODEL_DISCOVERY.md) | Local model inventory: bounded loopback probes of model servers and caches |
 | [`SKILLS.md`](SKILLS.md) | Skill recipes, the written `skills/*/SKILL.md` layer, bounded learning, and extension limits |
 | [`META_TOOL_RADAR.md`](META_TOOL_RADAR.md) | Evidence-led detection and approval-gated construction of reusable meta-tool recipes |
 | [`TOOL_SUGGESTIONS.md`](TOOL_SUGGESTIONS.md) | Tools considered, accepted, or refused, with reasons |
@@ -88,6 +93,8 @@ Ultron's source is split by responsibility. This page groups guides by task; the
 | [`reference/CUSTOM_ULTRON.md`](reference/CUSTOM_ULTRON.md) | Changes from upstream MARK and user guide |
 | [`reference/PUBLISH.md`](reference/PUBLISH.md) | Publishing steps, attribution, and license requirements |
 | [`reference/CODING_AGENT_PLAYBOOK.md`](reference/CODING_AGENT_PLAYBOOK.md) | Rules and procedures for coding agents, with sources (a proposal, not Ultron's own rules) |
+| [`DEEP-SCAN.md`](DEEP-SCAN.md) | Generated incident-focused tree scan (swallowed failures, injection shapes, unbounded dependencies); regenerate with `scripts/deep_scan.py --doc docs/DEEP-SCAN.md` |
+| [`ULTRON_INTEGRATION_CANDIDATES.md`](ULTRON_INTEGRATION_CANDIDATES.md) | Candidate integrations mined from other projects, with the code each would attach to; a roadmap, not a claim that they are built |
 
 ## Project records
 
@@ -98,6 +105,10 @@ Ultron's source is split by responsibility. This page groups guides by task; the
 | [`engineering/HISTORICAL_JOURNEY.md`](engineering/HISTORICAL_JOURNEY.md) | Owner-facing project journey, including defects and corrections |
 | [`engineering/SESSION_LOG.md`](engineering/SESSION_LOG.md) | Dated task and handoff notes |
 | [`MAINTAINERS.md`](MAINTAINERS.md) | Owner's recorded preferences and unresolved prompts |
+| [`engineering/PREVIOUS_HANDOVER.md`](engineering/PREVIOUS_HANDOVER.md) | Superseded older handover, preserved as history |
+| [`audits/reload-review-follow-up.md`](audits/reload-review-follow-up.md) | Follow-up notes to the module-reload review audit |
+| [`engineering/prompts/HYBRID_RUST_PYTHON_ARCHITECTURE_PROMPT.md`](engineering/prompts/HYBRID_RUST_PYTHON_ARCHITECTURE_PROMPT.md) | Historical design prompt: hybrid Rust + Python architecture (root pointer kept) |
+| [`engineering/prompts/SELF_EVOLUTION_PLAN_PROMPT.md`](engineering/prompts/SELF_EVOLUTION_PLAN_PROMPT.md) | Historical design prompt: autonomous self-evolution plan (root pointer kept) |
 
 The old `verification-results.txt` is no longer tracked; rerun `scripts/verify.py` instead (its record remains in git history).
 

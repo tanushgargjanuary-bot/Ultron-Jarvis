@@ -4,21 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import json
-import mmap
 import os
-import struct
 import sys
 import time
 from datetime import datetime, timezone
-from pathlib import Path
 
 from ultron_workers.ring import (
-    CONTROL_SEGMENT_SIZE,
-    FRAME_PREFIX_SIZE,
-    MAGIC,
-    MAGIC_OFFSET,
     RingReader,
 )
+from ultron_workers.base import RingWriter
 
 HEAD_OFFSET = 0
 TAIL_OFFSET = 8
@@ -107,61 +101,6 @@ def _varint(value: int) -> bytes:
         value >>= 7
     encoded.append(value)
     return bytes(encoded)
-
-
-class RingWriter:
-    def __init__(self, path: str, expected_epoch: int):
-        self.path = Path(path)
-        self._file = self.path.open("r+b")
-        try:
-            self._mapping = mmap.mmap(self._file.fileno(), 0, access=mmap.ACCESS_WRITE)
-            if len(self._mapping) < CONTROL_SEGMENT_SIZE:
-                raise ValueError("ring is shorter than its control segment")
-            if self._mapping[MAGIC_OFFSET : MAGIC_OFFSET + len(MAGIC)] != MAGIC:
-                raise ValueError("ring magic does not match")
-            self.capacity = struct.unpack_from("<Q", self._mapping, CAPACITY_OFFSET)[0]
-            if self.capacity == 0 or self.capacity & (self.capacity - 1):
-                raise ValueError("ring capacity must be a non-zero power of two")
-            if len(self._mapping) != CONTROL_SEGMENT_SIZE + self.capacity:
-                raise ValueError("ring file size does not match its capacity")
-            epoch = struct.unpack_from("<Q", self._mapping, EPOCH_OFFSET)[0]
-            if epoch != expected_epoch:
-                raise ValueError(f"expected ring epoch {expected_epoch}, found {epoch}")
-            struct.pack_into(
-                "<I", self._mapping, PRODUCER_PID_OFFSET, os.getpid()
-            )
-            self._mapping.flush()
-        except Exception:
-            if hasattr(self, "_mapping"):
-                self._mapping.close()
-            self._file.close()
-            raise
-
-    def write_frame(self, frame_type: int, payload: bytes) -> None:
-        head = struct.unpack_from("<Q", self._mapping, HEAD_OFFSET)[0]
-        tail = struct.unpack_from("<Q", self._mapping, TAIL_OFFSET)[0]
-        used = (head - tail) & U64_MASK
-        frame_size = FRAME_PREFIX_SIZE + len(payload)
-        if used > self.capacity or used + frame_size > self.capacity:
-            raise BufferError("ring is full")
-
-        encoded = struct.pack("<I", len(payload)) + bytes([frame_type]) + payload
-        offset = head & (self.capacity - 1)
-        first_length = min(len(encoded), self.capacity - offset)
-        data_start = CONTROL_SEGMENT_SIZE + offset
-        self._mapping[data_start : data_start + first_length] = encoded[:first_length]
-        if first_length < len(encoded):
-            remaining = encoded[first_length:]
-            self._mapping[
-                CONTROL_SEGMENT_SIZE : CONTROL_SEGMENT_SIZE + len(remaining)
-            ] = remaining
-        self._mapping.flush()
-        struct.pack_into("<Q", self._mapping, HEAD_OFFSET, (head + frame_size) & U64_MASK)
-        self._mapping.flush()
-
-    def close(self) -> None:
-        self._mapping.close()
-        self._file.close()
 
 
 def _echo_result(call_bytes: bytes) -> bytes:

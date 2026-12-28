@@ -277,7 +277,7 @@ The GitHub About description was set on 2026-11-12 to "A voice-first desktop AI 
 
 ## 10. Upstream MARK/JARVIS resources
 
-The original project lineage and current upstream material are documented in [`docs/UPSTREAM_RESEARCH.md`](../docs/UPSTREAM_RESEARCH.md).
+The original project lineage and current upstream material are documented in [`docs/UPSTREAM_RESEARCH.md`](../UPSTREAM_RESEARCH.md).
 
 Key facts from the 2026-11-10 audit:
 
@@ -293,7 +293,7 @@ Key facts from the 2026-11-10 audit:
 
 **Following new Mark releases (added 2026-11-22).** Mark moves about every two weeks (the first line of its `readme.md` changed 12 times between 2026-06-06 and 2026-11-11) and ULTRON is a copy, not a GitHub fork, so git has no shared history to merge. `scripts/upstream_sync.py` reads upstream and says what changed and where it collides with ULTRON; a scheduled job, `.github/workflows/upstream-watch.yml` (nine times a month, on days 1, 4, 7, 10, 13, 16, 19, 22 and 25 at 06:17 UTC; the owner changed it from weekly on 2026-11-24), keeps one issue open with the answer. It applies nothing: porting waits for the owner's go, one tested slice at a time, switched off by default. Three features stay out whatever a new Mark brings (E1 news read out when ULTRON opens, E2 a news check every 30 minutes, E3 routines that run tools by themselves at launch), and the window layer (`gui/`) is adopted last. The pin, the ledger and the exclusions are `docs/upstream/PIN.json`, `docs/upstream/LEDGER.json` and `docs/upstream/EXCLUSIONS.json`; the guide is [`docs/UPSTREAM_SYNC.md`](../UPSTREAM_SYNC.md). Mark LVII (`752ff61`, 2026-11-11) was reviewed on 2026-11-22: 54 files differ. On 2026-11-24 the owner said go and four small pieces were taken (the wake word forgets what it heard, Windows scroll units, Piper voices downloaded whole or not at all, and mute that means muted: "unmute" no longer mutes); `docs/UPSTREAM_RESEARCH.md` section 10 lists what was taken and what is deferred, and the rest waits for the owner's go, a piece at a time.
 
-Third-party asset provenance is kept separately in [`licenses/THIRD_PARTY_NOTICES.md`](../licenses/THIRD_PARTY_NOTICES.md), with the full MediaPipe licence bundle in [`licenses/MEDIAPIPE-LICENSE.txt`](../licenses/MEDIAPIPE-LICENSE.txt). Do not assume the root CC BY-NC licence replaces a third-party component's own terms.
+Third-party asset provenance is kept separately in [`licenses/THIRD_PARTY_NOTICES.md`](../../licenses/THIRD_PARTY_NOTICES.md), with the full MediaPipe licence bundle in [`licenses/MEDIAPIPE-LICENSE.txt`](../../licenses/MEDIAPIPE-LICENSE.txt). Do not assume the root CC BY-NC licence replaces a third-party component's own terms.
 
 The strategy is selective reuse. Review the exact source SHA and licence, compare the code against ULTRON, port the smallest useful change, and test it. See the upstream research file for the repository list, PR/issue decisions, risks, and next priorities.
 
@@ -310,15 +310,15 @@ The strategy is selective reuse. Review the exact source SHA and licence, compar
 
 ## 12. Read-first navigation
 
-1. [Repository README](../README.md)
-2. [Agent maintenance system](../docs/AGENT_MAINTENANCE.md)
-3. [MARK/JARVIS upstream research](../docs/UPSTREAM_RESEARCH.md)
-4. [Architecture](../ARCHITECTURE.md)
-5. [Owner decisions](../DECISIONS.md)
-6. [Proof status](../GATEKEEPERS.md)
-7. [Documentation index](../docs/INDEX.md)
-8. [Branch review and archive](../docs/BRANCH_REVIEW.md), [archive restore details](../docs/BRANCH_ARCHIVE.md)
-9. [Engineering journey](history/journey.md), [session record](history/session-log.md)
+1. [Repository README](../../README.md)
+2. [Agent maintenance system](../AGENT_MAINTENANCE.md)
+3. [MARK/JARVIS upstream research](../UPSTREAM_RESEARCH.md)
+4. [Architecture](../../ARCHITECTURE.md)
+5. [Owner decisions](../../DECISIONS.md)
+6. [Proof status](../../GATEKEEPERS.md)
+7. [Documentation index](../INDEX.md)
+8. [Branch review and archive](../BRANCH_REVIEW.md), [archive restore details](../BRANCH_ARCHIVE.md)
+9. [Engineering journey](../engineering/HISTORICAL_JOURNEY.md), [session record](../engineering/SESSION_LOG.md)
 
 A new chat must be able to delete its predecessor without losing project knowledge. This file and the linked repository records are the handoff.
 

@@ -395,7 +395,7 @@ class EmergencyLadderTests(unittest.TestCase):
         catalogue_ids = {s.emergency_id for s in CATALOGUE}
         checked = 0
         for bools in itertools.product([False, True], repeat=8):
-            base = dict(zip(bool_fields, bools))
+            base = dict(zip(bool_fields, bools, strict=False))
             for repeated, failures, ratio, disk, ram in itertools.product(
                     [0, 3], [0, 2, 3], [0.0, 0.8, 1.0], [0.5, 1.0], [0.4, 0.5]):
                 s = HealthSignals(repeated_actions=repeated, consecutive_failures=failures,
@@ -775,7 +775,7 @@ class SessionInvariantTests(unittest.TestCase):
 
     def test_random_sessions(self):
         rng = _rng(8)
-        for trial in range(300):
+        for _trial in range(300):
             script = []
             for _ in range(rng.randrange(0, 7)):
                 script.append(rng.choice(VALID_TEMPLATES + [{"type": "bogus"}, {"x": 1}]))
@@ -784,6 +784,7 @@ class SessionInvariantTests(unittest.TestCase):
             approver_result = None
             if mode == "supervised" and rng.random() < 0.7:
                 approver_result = rng.random() < 0.5
+
                 def approver(a, r, v=approver_result):
                     return v
             max_steps = rng.randrange(1, 9)
@@ -1043,7 +1044,7 @@ class MergeMathTests(unittest.TestCase):
         rng = _rng(14)
         for trial in range(600):
             groups = []
-            for gi in range(rng.randrange(1, 4)):
+            for _gi in range(rng.randrange(1, 4)):
                 group = []
                 for _ in range(rng.randrange(0, 8)):
                     name = rng.choice(["a-8b", "b-2b", "c-7b"])
