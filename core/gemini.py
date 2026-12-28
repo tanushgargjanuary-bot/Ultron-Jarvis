@@ -421,6 +421,26 @@ def api_key(refresh: bool = False) -> str:
     return fresh
 
 
+def live_client(key: str, api_version: str):
+    """A genai.Client for a Live (WebSocket) session.
+
+    The key travels in the `x-goog-api-key` handshake header, named
+    explicitly here rather than left to the SDK's header merging across
+    the whole version range requirements.txt allows (<4). Google's AQ.
+    auth keys are refused when a key arrives as a `?key=` query parameter
+    (1007 "API key not valid" on the Live socket); the header is the
+    transport auth keys are issued for. The credential itself is never
+    put in a URL by this program.
+    """
+    from google import genai
+
+    return genai.Client(
+        api_key=key,
+        http_options={"api_version": api_version,
+                      "headers": {"x-goog-api-key": key}},
+    )
+
+
 def client(timeout_ms: int = DEFAULT_TIMEOUT_MS, key: str = ""):
     """A configured genai.Client with a deadline on it. Raises if there is no
     key, because a caller that cannot work without one should say so."""
@@ -433,7 +453,8 @@ def client(timeout_ms: int = DEFAULT_TIMEOUT_MS, key: str = ""):
     return genai.Client(
         api_key=key,
         http_options=gtypes.HttpOptions(timeout=max(MIN_TIMEOUT_MS, int(timeout_ms)),
-                                        api_version=API_VERSION),
+                                        api_version=API_VERSION,
+                                        headers={"x-goog-api-key": key}),
     )
 
 
@@ -539,10 +560,9 @@ async def _live_turn(parts: list, system: str, key: str, timeout_s: float) -> st
     word: ok", one answered "Understood.", treating the instruction as something to acknowledge
     instead of do.
     """
-    from google import genai
     from google.genai import types as gtypes
 
-    cl = genai.Client(api_key=key, http_options={"api_version": API_VERSION})
+    cl = live_client(key, API_VERSION)
     # Silence the persona, or it answers instead of complying.
     #
     # These are conversational models and they behave like it: asked "Reply with

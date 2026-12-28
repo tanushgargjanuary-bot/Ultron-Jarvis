@@ -37,7 +37,7 @@ from core import gemini
 from core.lazyimport import installed
 
 ROOT = Path(__file__).resolve().parents[1]
-CLIENTS_WE_KNOW_OF = 3  # main.py (Live session), core/gemini.py (REST client, one-shot Live turn)
+CLIENTS_WE_KNOW_OF = 2  # core/gemini.py: client() (REST) + live_client() (both Live sites)
 
 
 def names_for_genai(tree: ast.AST) -> set[str]:
@@ -68,6 +68,32 @@ def client_calls(path: Path):
             yield node
 
 
+def hands_key_header(call: ast.Call) -> bool:
+    """Does `http_options` carry the key as an `x-goog-api-key` header, where
+    the reader can see it? AQ. auth keys are refused as `?key=` query
+    parameters, and the SDK's own header-merging varies across the version
+    range requirements.txt allows — so the header is set explicitly."""
+    def carries_header(value) -> bool:
+        return (isinstance(value, ast.Dict)
+                and any(isinstance(k, ast.Constant) and k.value == "x-goog-api-key"
+                        for k in value.keys))
+
+    for keyword in call.keywords:
+        if keyword.arg != "http_options":
+            continue
+        value = keyword.value
+        if isinstance(value, ast.Dict):
+            for key_node, val_node in zip(value.keys, value.values):
+                if (isinstance(key_node, ast.Constant) and key_node.value == "headers"
+                        and carries_header(val_node)):
+                    return True
+        elif isinstance(value, ast.Call):
+            for inner in value.keywords:
+                if inner.arg == "headers" and carries_header(inner.value):
+                    return True
+    return False
+
+
 def names_a_version(call: ast.Call) -> bool:
     """Does `http_options` say `api_version` where the reader can see it? A variable, or
     `**options`, is not an answer: the check cannot tell, so it says no."""
@@ -93,6 +119,22 @@ class TheTextClientAsksForV1beta(unittest.TestCase):
                          "core.gemini.client() must name its API version; the library's own default "
                          "is v1beta in 2.x and v1 in 3.x")
 
+    def test_client_hands_the_key_header_to_the_library(self):
+        with mock.patch("google.genai.Client") as build:
+            gemini.client(key="AQ.test-key")
+        options = build.call_args.kwargs["http_options"]
+        headers = options.get("headers") if isinstance(options, dict) else getattr(options, "headers", None)
+        self.assertEqual(headers and headers.get("x-goog-api-key"), "AQ.test-key")
+
+    def test_live_client_names_version_and_key_header(self):
+        with mock.patch("google.genai.Client") as build:
+            gemini.live_client("AQ.test-key", "v1alpha")
+        kwargs = build.call_args.kwargs
+        self.assertEqual(kwargs["api_key"], "AQ.test-key")
+        self.assertEqual(kwargs["http_options"].get("api_version"), "v1alpha")
+        self.assertEqual(kwargs["http_options"].get("headers", {}).get("x-goog-api-key"),
+                         "AQ.test-key")
+
     def test_the_timeout_is_still_there(self):
         # The fix touches the same argument. It must not cost the deadline the API insists on.
         with mock.patch("google.genai.Client") as build:
@@ -106,17 +148,24 @@ class NoClientIsBuiltWithoutAVersion(unittest.TestCase):
     def test_every_client_in_the_programs_own_code_names_one(self):
         from tests.test_source_hygiene import python_files
 
-        sites, unnamed = [], []
+        sites, unnamed, headerless = [], [], []
         for path in python_files():
             for call in client_calls(path):
                 where = f"{path.relative_to(ROOT).as_posix()}:{call.lineno}"
                 sites.append(where)
                 if not names_a_version(call):
                     unnamed.append(where)
+                if not hands_key_header(call):
+                    headerless.append(where)
         self.assertGreaterEqual(
             len(sites), CLIENTS_WE_KNOW_OF,
             f"found only {sites}; the scan has gone blind (a renamed import?). Fix the scan, "
             "not the number, or this check passes on nothing")
+        self.assertEqual(
+            headerless, [],
+            "a Gemini client is built without the x-goog-api-key header in its "
+            "http_options. AQ. auth keys are refused as ?key= query parameters; "
+            "set the header explicitly, as core.gemini does")
         self.assertEqual(
             unnamed, [],
             "a Gemini client is built without `api_version` in its http_options. Name one "
