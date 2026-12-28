@@ -64,25 +64,6 @@ QAudioOutput = QMediaPlayer = QGraphicsVideoItem = None
 HAVE_VIDEO = False
 _VIDEO_TRIED = False
 
-
-def _ensure_video() -> bool:
-    """Import Qt Multimedia on first use. True when video can play."""
-    global QAudioOutput, QMediaPlayer, QGraphicsVideoItem, HAVE_VIDEO, _VIDEO_TRIED
-    if _VIDEO_TRIED:
-        return HAVE_VIDEO
-    _VIDEO_TRIED = True
-    try:
-        from PyQt6.QtMultimedia import QAudioOutput as _audio_output
-        from PyQt6.QtMultimedia import QMediaPlayer as _media_player
-        from PyQt6.QtMultimediaWidgets import QGraphicsVideoItem as _video_item
-
-        QAudioOutput, QMediaPlayer, QGraphicsVideoItem = (
-            _audio_output, _media_player, _video_item)
-        HAVE_VIDEO = True
-    except Exception as _e:  # noqa: BLE001 - reported, never fatal
-        print(f"[Video] playback unavailable ({_e}) — the HUD will not show video.")
-    return HAVE_VIDEO
-
 from PyQt6.QtWidgets import (
     QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QMenu,
     QMainWindow, QPushButton, QScrollArea, QSizePolicy, QSplitter,
@@ -132,6 +113,25 @@ _LEFT_W  = 148
 _RIGHT_W = 340
 
 _OS = platform.system()  # "Windows" | "Darwin" | "Linux"
+
+
+def _ensure_video() -> bool:
+    """Import Qt Multimedia on first use. True when video can play."""
+    global QAudioOutput, QMediaPlayer, QGraphicsVideoItem, HAVE_VIDEO, _VIDEO_TRIED
+    if _VIDEO_TRIED:
+        return HAVE_VIDEO
+    _VIDEO_TRIED = True
+    try:
+        from PyQt6.QtMultimedia import QAudioOutput as _audio_output
+        from PyQt6.QtMultimedia import QMediaPlayer as _media_player
+        from PyQt6.QtMultimediaWidgets import QGraphicsVideoItem as _video_item
+
+        QAudioOutput, QMediaPlayer, QGraphicsVideoItem = (
+            _audio_output, _media_player, _video_item)
+        HAVE_VIDEO = True
+    except Exception as _e:  # noqa: BLE001 - reported, never fatal
+        print(f"[Video] playback unavailable ({_e}) — the HUD will not show video.")
+    return HAVE_VIDEO
 
 
 class C:
