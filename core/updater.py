@@ -138,6 +138,44 @@ def carry_config(src_install, dst_install) -> bool:
     return True
 
 
+_STAGED_RE = re.compile(r"^Ultron-Jarvis-\d{8}-\d{6}(-\d+)?$")
+
+
+def prune_staged(install_dir, keep, log=None):
+    """Remove older staged siblings, keeping the newest staged copy.
+
+    The steady state beside an install is two folders: the copy you are
+    running and the newest staged update (rollback is the running copy).
+    Only dated staged siblings (``Ultron-Jarvis-<stamp>``) are candidates:
+    a folder you unzipped yourself is never touched, and neither is this
+    install even when it is itself a staged copy a previous update made.
+    Best-effort — a folder that cannot be removed (in use, permissions)
+    is logged and left for the owner, never raised. Returns removed paths.
+    """
+    log = log or (lambda _msg: None)
+    install_dir = Path(install_dir).resolve()
+    keep = Path(keep).resolve()
+    removed = []
+    if not install_dir.parent.is_dir():
+        return removed
+    for sibling in sorted(install_dir.parent.iterdir()):
+        if not _STAGED_RE.match(sibling.name) or sibling.is_symlink() \
+                or not sibling.is_dir():
+            continue
+        if sibling.resolve() in (install_dir, keep):
+            continue
+        try:
+            shutil.rmtree(sibling)
+        except OSError as exc:
+            log(f"SYS: Older staged copy {sibling.name} could not be removed "
+                f"({exc}) — delete it by hand if you do not need it.")
+            continue
+        removed.append(sibling)
+        log(f"SYS: Removed older staged copy {sibling.name} "
+            "(kept the newest staged update beside this install).")
+    return removed
+
+
 def _final_dir(parent: Path, stamp: str) -> Path:
     candidate = parent / f"Ultron-Jarvis-{stamp}"
     n = 2
@@ -204,6 +242,8 @@ def prepare(install_dir, *, download: bool = True, log=None,
 
     staged_path = str(state.get("staged_path") or "")
     if state.get("staged_sha") == sha and staged_path and Path(staged_path).is_dir():
+        if download:
+            prune_staged(install_dir, staged_path, log=log)
         return {"status": "staged", "path": staged_path, "sha": sha, "date": date, "detail": ""}
     if state.get("sha") == sha:
         return {"status": "current", "path": None, "sha": sha, "date": date, "detail": ""}
@@ -218,5 +258,6 @@ def prepare(install_dir, *, download: bool = True, log=None,
         return {"status": "failed", "path": None, "sha": sha, "date": date,
                 "detail": f"download failed — {exc}"[:200]}
     write_state(install_dir, staged_sha=sha, staged_path=str(path))
+    prune_staged(install_dir, path, log=log)
     log(f"SYS: Update staged at {path}")
     return {"status": "ready", "path": str(path), "sha": sha, "date": date, "detail": ""}

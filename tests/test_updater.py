@@ -14,6 +14,7 @@ from core.updater import (
     carry_config,
     latest_remote,
     prepare,
+    prune_staged,
     read_state,
     should_check,
     stage_update,
@@ -159,6 +160,49 @@ class TestShouldCheck(_Install):
         self.assertTrue(should_check(self.install, now=1000.0 + 7200, interval=3600))
         write_state(self.install, checked_at="not-a-number")
         self.assertTrue(should_check(self.install, now=1000.0))
+
+
+class TestPruneStaged(_Install):
+    """Keep-two housekeeping: the running copy + the newest staged update."""
+
+    def _dummy_staged(self, name):
+        path = self.root / name
+        (path / "config").mkdir(parents=True)
+        (path / "main.py").write_text("# old staged build\n", encoding="utf-8")
+        return path
+
+    def test_prepare_prunes_older_staged_but_keeps_manual_and_install(self):
+        manual = self._dummy_staged("Ultron-Jarvis-main")
+        older = self._dummy_staged("Ultron-Jarvis-20990101-000000")
+        res = prepare(self.install, fetch_json=lambda u: _remote_payload(),
+                      fetch_zip=_new_zip, now=100.0, stamp="20990102-000000")
+        self.assertEqual(res["status"], "ready")
+        self.assertTrue(Path(res["path"]).is_dir())
+        self.assertFalse(older.exists(), "older staged copy pruned")
+        self.assertTrue(manual.exists(),
+                        "a folder the owner unzipped is never touched")
+        self.assertTrue(self.install.is_dir())
+
+    def test_prune_never_removes_the_running_install(self):
+        # Running from a previously staged copy: it matches the staged
+        # pattern, but it is this install — `keep` protects the newest
+        # staged update, everything older than both goes.
+        running = self._dummy_staged("Ultron-Jarvis-20990101-000000")
+        older = self._dummy_staged("Ultron-Jarvis-20800101-000000")
+        newest = self._dummy_staged("Ultron-Jarvis-20990102-000000")
+        removed = prune_staged(running, newest)
+        self.assertTrue(running.exists())
+        self.assertTrue(newest.exists())
+        self.assertFalse(older.exists())
+        self.assertEqual([p.name for p in removed],
+                         ["Ultron-Jarvis-20800101-000000"])
+
+    def test_prune_ignores_non_staged_names(self):
+        other = self._dummy_staged("my-backup-folder")
+        keep = self._dummy_staged("Ultron-Jarvis-20990101-000000")
+        removed = prune_staged(self.install, keep)
+        self.assertTrue(other.exists())
+        self.assertEqual(removed, [])
 
 
 class TestRestartHandoff(unittest.TestCase):
