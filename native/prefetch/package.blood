@@ -1,0 +1,20 @@
+/// Ultron parallel prefetch helper. See main.blood.
+//
+// The deps/grants below are the lines `blood pkg add http` prints for the
+// http client (docs/guide/packages.md), pinned by package.lock. The helper
+// belongs to the experimental Blood sidecar family under native/: if the
+// binary is absent, scripts/bootstrap.py downloads in Python instead.
+Package {
+    name: "prefetch"
+    src: "."
+    entry: "prefetch.main"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+}

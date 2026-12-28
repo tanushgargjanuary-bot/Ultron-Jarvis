@@ -15,12 +15,15 @@ that was renamed.
 
 from __future__ import annotations
 
+import hashlib
+import http.server
 import os
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -404,6 +407,140 @@ class SiblingVenvAdoptionTests(unittest.TestCase):
     def test_no_sibling_venv_leaves_own_untouched(self):
         self.assertFalse(bootstrap._adopt_sibling_venv(self.own, self.root, "hash123"))
         self.assertTrue((self.own / "pyvenv.cfg").exists())
+
+
+class PrefetchTests(unittest.TestCase):
+    """The prefetch phase: pip's report becomes a verified local directory.
+
+    Downloads run against a real loopback HTTP server (no mocks for the
+    network part); the install wiring is mocked at run_logged, the seam
+    every other install test here uses.
+    """
+
+    PAYLOADS = {
+        "alpha.whl": b"alpha-bytes" * 5000,
+        "beta.whl": b"beta!" * 3000,
+        "gamma.tar.gz": b"gamma" * 7000,
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        cls.served = tempfile.TemporaryDirectory()
+        for name, data in cls.PAYLOADS.items():
+            (Path(cls.served.name) / name).write_bytes(data)
+
+        class Quiet(http.server.SimpleHTTPRequestHandler):
+            def log_message(self, *args):  # noqa: D102 - silence the fixture
+                pass
+
+        def handler(*args, **kwargs):
+            return Quiet(*args, directory=cls.served.name, **kwargs)
+        cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+        cls.port = cls.server.server_address[1]
+        cls.thread = threading.Thread(target=cls.server.serve_forever, daemon=True)
+        cls.thread.start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.shutdown()
+        cls.served.cleanup()
+
+    def _items(self, *names):
+        return [
+            (name, f"http://127.0.0.1:{self.port}/{name}",
+             hashlib.sha256(self.PAYLOADS[name]).hexdigest())
+            for name in names
+        ]
+
+    def _outdir(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        return Path(tmp.name)
+
+    def _log(self):
+        return self._outdir() / "setup-log.txt"
+
+    def test_report_items_carry_url_and_hash(self):
+        report = {"install": [{
+            "download_info": {
+                "url": "https://files.pythonhosted.org/packages/aa/bb/pkg-1.0.whl",
+                "archive_info": {"hashes": {"sha256": "cafe"}},
+            },
+        }]}
+        self.assertEqual(
+            bootstrap.prefetch_items_from_report(report),
+            [("pkg-1.0.whl", "https://files.pythonhosted.org/packages/aa/bb/pkg-1.0.whl", "cafe")],
+        )
+
+    def test_report_without_hashes_is_not_prefetchable(self):
+        # No hash -> no verification -> the caller must not prefetch.
+        report = {"install": [{"download_info": {"url": "https://x.invalid/y.whl"}}]}
+        self.assertIsNone(bootstrap.prefetch_items_from_report(report))
+        self.assertIsNone(bootstrap.prefetch_items_from_report({"install": []}))
+
+    def test_python_prefetch_downloads_every_file_verified(self):
+        out = self._outdir()
+        items = self._items(*self.PAYLOADS)
+        self.assertTrue(bootstrap.download_prefetch(items, out))
+        for name, data in self.PAYLOADS.items():
+            self.assertEqual((out / name).read_bytes(), data)
+
+    def test_prefetch_repairs_a_corrupt_file_already_on_disk(self):
+        out = self._outdir()
+        (out / "alpha.whl").write_bytes(b"corrupt")
+        items = self._items("alpha.whl")
+        self.assertTrue(bootstrap.download_prefetch(items, out))
+        self.assertEqual((out / "alpha.whl").read_bytes(), self.PAYLOADS["alpha.whl"])
+
+    def test_prefetch_fails_loudly_on_a_missing_url(self):
+        out = self._outdir()
+        items = [("nope.whl", f"http://127.0.0.1:{self.port}/nope.whl", "0" * 64)]
+        self.assertFalse(bootstrap.download_prefetch(items, out))
+        self.assertFalse((out / "nope.whl").exists())
+
+    def test_no_blood_binary_means_python_downloads(self):
+        out = self._outdir()
+        items = self._items("beta.whl")
+        with mock.patch.object(bootstrap, "_blood_prefetch_binary", return_value=None):
+            self.assertTrue(bootstrap.prefetch_wheels(items, out, self._log()))
+        self.assertEqual((out / "beta.whl").read_bytes(), self.PAYLOADS["beta.whl"])
+
+    def test_blood_helper_failure_falls_back_to_python_gapfill(self):
+        out = self._outdir()
+        items = self._items("alpha.whl", "beta.whl")
+        fake = out / "fake-prefetch"
+        fake.write_text("#!/bin/sh\nexit 3\n")
+        fake.chmod(0o755)
+        with mock.patch.object(bootstrap, "_blood_prefetch_binary", return_value=fake), \
+             mock.patch.object(bootstrap, "run_logged", return_value=3):
+            self.assertTrue(bootstrap.prefetch_wheels(items, out, self._log()))
+        for name in ("alpha.whl", "beta.whl"):
+            self.assertEqual((out / name).read_bytes(), self.PAYLOADS[name])
+
+    def test_install_runs_from_prefetched_files_when_ready(self):
+        items = [("alpha.whl", "https://example.invalid/alpha.whl", "0" * 64)]
+        with mock.patch.object(bootstrap, "resolve_prefetch_items", return_value=items), \
+             mock.patch.object(bootstrap, "prefetch_wheels", return_value=True), \
+             mock.patch.object(bootstrap, "run_logged", return_value=0) as runner:
+            self.assertEqual(bootstrap.install_requirements(self._log()), [])
+        flat = [arg for call in runner.call_args_list for arg in call.args[0]]
+        self.assertIn("--find-links", flat)
+
+    def test_install_falls_back_when_prefetch_incomplete(self):
+        items = [("alpha.whl", "https://example.invalid/alpha.whl", "0" * 64)]
+        codes = iter([0])
+
+        def fake_run(args, log_path, echo=True):
+            flat = list(args)
+            if "--find-links" in flat:
+                return 1  # local install failed; the plain way must follow
+            return next(codes)
+
+        with mock.patch.object(bootstrap, "resolve_prefetch_items", return_value=items), \
+             mock.patch.object(bootstrap, "prefetch_wheels", return_value=True), \
+             mock.patch.object(bootstrap, "run_logged", side_effect=fake_run) as runner:
+            self.assertEqual(bootstrap.install_requirements(self._log()), [])
+        self.assertEqual(runner.call_count, 2)
 
 
 if __name__ == "__main__":
