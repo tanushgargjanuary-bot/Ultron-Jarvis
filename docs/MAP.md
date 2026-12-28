@@ -138,7 +138,7 @@ edit the module docstring instead and run it again.
 | `self_healing.py` | 531 | Bounded, evidence-driven repair orchestration and explicit provider escalation. | test_autonomy_upgrades, test_repair_judgment, test_self_healing |
 | `selfupdate.py` | 250 | custom_jarvis/selfupdate.py — update from GitHub without losing the session. | test_shipping |
 | `service.py` | 812 | MARK-hosted service: deterministic skills and evidence-scoped repair. | test_autonomy_upgrades, test_decision_layers, test_gemini_api_version, test_hud_fixes, test_mark_integration, test_metacog_service, test_schedule_packs, test_shipping, test_suite_assistant |
-| `settings.py` | 17 | Isolated deterministic-engine defaults; MARK owns all provider configuration. | test_bugfix_pass, test_collect_install, test_config_safety, test_curriculum, test_file_controller_hardening, test_fuzzy, test_local_fallback, test_migrate_legacy, test_mute_state, test_persona_switch_settings, test_providers_panel_reports, test_providers_panel_threads, test_repair_judgment, test_routing_runtime, test_runtime_files_ignored, test_tool_usage_loop, test_triggers, test_ui_settings_writes, test_upstream_sync, test_verify_script |
+| `settings.py` | 17 | Isolated deterministic-engine defaults; MARK owns all provider configuration. | test_collect_install, test_config_safety, test_curriculum, test_file_controller_hardening, test_fuzzy, test_local_fallback, test_migrate_legacy, test_mute_state, test_persona_switch_settings, test_providers_panel_reports, test_providers_panel_threads, test_repair_judgment, test_routing_runtime, test_runtime_files_ignored, test_tool_usage_loop, test_triggers, test_ui_settings_writes, test_upstream_sync, test_verify_script |
 | `ship.py` | 431 | custom_jarvis/ship.py — sending the work to GitHub without sending a secret. | test_installer, test_readme, test_runtime_files_ignored, test_shipping |
 | `ship_tools.py` | 146 | custom_jarvis/ship_tools.py — the four handles for shipping and updating. | test_shipping |
 | `shortlist.py` | 132 | BM25 ranking: pick the few stored rules that match what was just said. | test_decision_layers |
@@ -231,7 +231,7 @@ edit the module docstring instead and run it again.
 | `config_manager.py` | 1,060 | Settings and keys: the one module that reads and writes `config/api_keys.json`. | test_atomic_file, test_bugfix_pass, test_config_safety, test_curriculum, test_edge_cases, test_file_controller_hardening, test_gemini_resilience, test_hud_fixes, test_local_fallback, test_mark_integration, test_native_watch, test_persona_switch_settings, test_philosophy, test_providers_panel_reports, test_providers_panel_threads, test_runtime_files_ignored, test_shipping, test_suite_assistant, test_triggers, test_ui_settings_writes, test_verify_script |
 | `memory_manager.py` | 802 | The long-term memory: what the user has asked Ultron to remember. | test_atomic_file, test_edge_cases, test_memory_changes, test_memory_safety, test_proof_gate, test_runtime_files_ignored, test_session_memory_search, test_suite_assistant, test_suite_safety, test_unified_undo, test_verify_script |
 
-## `scripts/` — 32 modules, 11,254 lines
+## `scripts/` — 33 modules, 11,365 lines
 
 | Module | Lines | What it is | Test |
 |---|---|---|---|
@@ -256,6 +256,7 @@ edit the module docstring instead and run it again.
 | `migrate_legacy.py` | 290 | scripts/migrate_legacy.py — carry a previous install's data into Ultron. | test_migrate_legacy |
 | `pr_readiness.py` | 256 | Audit one PR's promotion readiness; never merge or guess. | test_pr_readiness |
 | `proof_gate.py` | 3,038 | PROOF GATE — does the claim hold, end to end, on this machine? | test_ast_guardian_bypasses, test_background_loops, test_glossary, test_proof_gate, test_self_change, test_suite_safety, test_tool_usage_loop, test_ui_bridge, test_workflow_hygiene |
+| `restart_handoff.py` | 111 | scripts/restart_handoff.py — the detached launcher behind an update restart. | test_bugfix_pass, test_updater |
 | `run_test_shard.py` | 79 | Run one deterministic, module-isolated shard of the unittest suite. | test_test_sharding |
 | `stress_custom.py` | 200 | Reproducible local repair stress checks; no real model/provider calls. | — |
 | `upstream_sync.py` | 982 | Compare upstream Mark with Ultron and say, in plain words, what moved and what needs a decision. | test_glossary, test_upstream_sync |
@@ -268,7 +269,7 @@ edit the module docstring instead and run it again.
 | `verify_display.py` | 162 | Does the window actually draw? Render it and look at the pixels. | test_suite_algorithms |
 | `verify_windows.py` | 386 | What only real Windows can answer, asked on real Windows. | test_suite_algorithms, test_ui_bridge |
 
-## `tests/` — 157 modules, 41,428 lines
+## `tests/` — 157 modules, 41,472 lines
 
 | Module | Lines | What it is | Test |
 |---|---|---|---|
@@ -293,7 +294,7 @@ edit the module docstring instead and run it again.
 | `test_boot_guard.py` | 739 | A change Ultron made to its own code has to survive a start, or it is put back. | — |
 | `test_bootstrap.py` | 410 | tests/test_bootstrap.py — the double-click path. | test_bootstrap, test_suite_safety |
 | `test_branch_report.py` | 53 | Tests for the branch report: parsing, grouping, and the shallow-clone note. | — |
-| `test_bugfix_pass.py` | 718 | tests/test_bugfix_pass.py — defects found by reading the code, not by looking. | test_bugfix_pass |
+| `test_bugfix_pass.py` | 691 | tests/test_bugfix_pass.py — defects found by reading the code, not by looking. | test_bugfix_pass |
 | `test_capability_guide.py` | 97 | Routing checks for the capability guide. | — |
 | `test_check_install.py` | 141 | tests/test_check_install.py — the check that says whether requirements.txt really installed. | test_check_install |
 | `test_child_output.py` | 230 | A background program's output is logged, not thrown away. | — |
@@ -419,7 +420,7 @@ edit the module docstring instead and run it again.
 | `test_ui_tree.py` | 297 | tests/test_ui_tree.py — the snapshot model, without an operating system. | test_ui_tree |
 | `test_unified_undo.py` | 632 | Tests for Issue #5: one unified `undo` command across all write tools and plugins. | — |
 | `test_update_releases.py` | 161 | Offline tests for release-manifest verification and local update-channel policy. | — |
-| `test_updater.py` | 165 | Offline tests for core/updater.py — GitHub is faked, the filesystem is real. | test_updater |
+| `test_updater.py` | 236 | Offline tests for core/updater.py — GitHub is faked, the filesystem is real. | test_updater |
 | `test_upstream_sync.py` | 1,659 | `scripts/upstream_sync.py`: it says truthfully what upstream Mark changed, and it changes nothing. | — |
 | `test_verify_atspi.py` | 59 | Privacy and availability tests for the read-only AT-SPI diagnostic. | — |
 | `test_verify_script.py` | 247 | `scripts/verify.py`: it catches what the suite leaves behind, and it does only its job. | — |

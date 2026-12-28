@@ -161,5 +161,76 @@ class TestShouldCheck(_Install):
         self.assertTrue(should_check(self.install, now=1000.0))
 
 
+class TestRestartHandoff(unittest.TestCase):
+    """scripts/restart_handoff.py — the detached launcher an update hands
+    off to. Loaded by path: scripts/ is not a package from the app's side,
+    and the handoff must stay importable with nothing but the stdlib."""
+
+    def _load(self):
+        import importlib.util
+
+        path = Path(__file__).resolve().parents[1] / "scripts" / "restart_handoff.py"
+        spec = importlib.util.spec_from_file_location("restart_handoff", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_launch_spawns_detached_with_cwd_and_logs(self):
+        import subprocess as sp
+        import sys as _sys
+
+        handoff = self._load()
+        captured = {}
+
+        def fake_popen(argv, **kwargs):
+            captured["argv"] = list(argv)
+            captured["kwargs"] = kwargs
+            return type("P", (), {"pid": 777})()
+
+        slept = []
+        with tempfile.TemporaryDirectory() as td:
+            log = Path(td) / "logs" / "restart-handoff.log"
+            pid = handoff.launch(
+                {"exe": _sys.executable, "main": "new/main.py", "cwd": "new",
+                 "log": str(log), "grace": "0.25"},
+                ["--flag", "x"], popen=fake_popen, sleep=slept.append)
+            self.assertEqual(pid, 777)
+            self.assertIn("launched pid=777", log.read_text(encoding="utf-8"))
+
+        self.assertEqual(slept, [0.25])
+        self.assertEqual(captured["argv"][0], _sys.executable)
+        self.assertEqual(captured["argv"][1], "new/main.py")
+        self.assertEqual(captured["argv"][2:], ["--flag", "x"])
+        self.assertEqual(captured["kwargs"].get("cwd"), "new")
+        if _sys.platform == "win32":
+            self.assertTrue(captured["kwargs"].get("creationflags", 0)
+                            & sp.DETACHED_PROCESS)
+        else:
+            self.assertTrue(captured["kwargs"].get("start_new_session"))
+
+    def test_launch_failure_is_logged_and_reraised(self):
+        handoff = self._load()
+
+        def boom(argv, **kwargs):
+            raise OSError("cannot spawn")
+
+        with tempfile.TemporaryDirectory() as td:
+            log = Path(td) / "handoff.log"
+            with self.assertRaises(OSError):
+                handoff.launch({"main": "new/main.py", "cwd": "new",
+                                "log": str(log)}, [], popen=boom,
+                               sleep=lambda _s: None)
+            self.assertIn("FAILED", log.read_text(encoding="utf-8"))
+
+    def test_parse_splits_options_from_app_args(self):
+        handoff = self._load()
+        opts, app_args = handoff.parse(
+            ["--cwd", "new", "--main", "new/main.py", "--grace", "1.0",
+             "--", "--flag", "x"])
+        self.assertEqual(opts["cwd"], "new")
+        self.assertEqual(opts["main"], "new/main.py")
+        self.assertEqual(app_args, ["--flag", "x"])
+
+
 if __name__ == "__main__":
     unittest.main()
