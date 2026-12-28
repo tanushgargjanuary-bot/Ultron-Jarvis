@@ -35,7 +35,7 @@ edit the module docstring instead and run it again.
 | `custom_gate.py` | 165 | Human-only, fail-closed action gate for both MARK voice engines. | test_architecture_boundaries, test_batch_gate, test_display_text, test_gate_holds_input, test_mark_integration, test_policy |
 | `digest.py` | 221 | core/digest.py — the daily digest: it tells you, and it does nothing else. | test_background_loops, test_crash, test_plugins_bundle, test_proof_gate, test_self_change, test_suite_assistant |
 | `display_text.py` | 93 | core/display_text.py — text that is shown to the owner for a decision, shown as it is. | test_display_text |
-| `echo.py` | 289 | Telling the user's voice apart from our own coming back through the speakers. | test_hybrid_ipc, test_live_transport, test_workflow_hygiene |
+| `echo.py` | 289 | Telling the user's voice apart from our own coming back through the speakers. | test_hybrid_ipc, test_live_transport, test_setup_overlay_detect, test_workflow_hygiene |
 | `evolution_rubrics.py` | 99 | Dynamic rubric generation and multi-paradigm architecture tournament for Ultron. | test_evolution_rubrics |
 | `expression.py` | 293 | core/expression.py — what the face is feeling, as numbers. | test_expression, test_launchers, test_plugins_bundle, test_upstream_sync |
 | `failures.py` | 130 | Where a failure goes when nothing can be done about it. | test_background_loops, test_child_output, test_computer_capability, test_config_safety, test_crash, test_dispatch_smoke, test_file_controller_hardening, test_gemini_resilience, test_health_center, test_hybrid_ipc, test_installer, test_leaf_generations, test_memory_safety, test_native_watch, test_providers_panel_reports, test_self_change, test_suite_assistant, test_tool_contract, test_tool_gateway, test_triggers, test_tts_fallback, test_video_player, test_wake_word |
@@ -269,7 +269,7 @@ edit the module docstring instead and run it again.
 | `verify_display.py` | 162 | Does the window actually draw? Render it and look at the pixels. | test_suite_algorithms |
 | `verify_windows.py` | 386 | What only real Windows can answer, asked on real Windows. | test_suite_algorithms, test_ui_bridge |
 
-## `tests/` — 157 modules, 41,560 lines
+## `tests/` — 157 modules, 41,622 lines
 
 | Module | Lines | What it is | Test |
 |---|---|---|---|
@@ -294,7 +294,7 @@ edit the module docstring instead and run it again.
 | `test_boot_guard.py` | 739 | A change Ultron made to its own code has to survive a start, or it is put back. | — |
 | `test_bootstrap.py` | 410 | tests/test_bootstrap.py — the double-click path. | test_bootstrap, test_suite_safety |
 | `test_branch_report.py` | 53 | Tests for the branch report: parsing, grouping, and the shallow-clone note. | — |
-| `test_bugfix_pass.py` | 693 | tests/test_bugfix_pass.py — defects found by reading the code, not by looking. | test_bugfix_pass |
+| `test_bugfix_pass.py` | 717 | tests/test_bugfix_pass.py — defects found by reading the code, not by looking. | test_bugfix_pass |
 | `test_capability_guide.py` | 97 | Routing checks for the capability guide. | — |
 | `test_check_install.py` | 141 | tests/test_check_install.py — the check that says whether requirements.txt really installed. | test_check_install |
 | `test_child_output.py` | 230 | A background program's output is logged, not thrown away. | — |
@@ -392,7 +392,7 @@ edit the module docstring instead and run it again.
 | `test_self_modify_gate.py` | 91 | `self_modify` and `system_prompt`: the two tools that change the assistant itself. | — |
 | `test_selfimprove.py` | 293 | tests/test_selfimprove.py — does the improvement loop only keep real gains? | test_selfimprove |
 | `test_session_memory_search.py` | 67 | Recall saved session summaries through the existing memory search path. | — |
-| `test_setup_overlay_detect.py` | 185 | Setup overlay: paste-any-key detection wiring (ui.SetupOverlay). | — |
+| `test_setup_overlay_detect.py` | 223 | Setup overlay: paste-any-key detection wiring (ui.SetupOverlay). | — |
 | `test_shipping.py` | 539 | tests/test_shipping.py — shipping to GitHub and updating from it, for real. | test_shipping |
 | `test_sidecar.py` | 155 | tests/test_sidecar.py — the compiled part must never be a hard requirement. | test_sidecar |
 | `test_situation.py` | 210 | tests/test_situation.py - what the assistant knows about the machine. | test_situation |

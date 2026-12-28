@@ -994,10 +994,13 @@ class SetupOverlay(QWidget):
         self._any_key_input = _field("paste a Gemini / Groq / OpenAI / DeepSeek / … key")
         self._any_key_input.setEchoMode(QLineEdit.EchoMode.Password)
         self._any_key_input.textChanged.connect(self._on_any_key_hint)
+        self._any_key_input.textChanged.connect(self._update_key_previews)
         self._any_key_input.editingFinished.connect(self._apply_any_key)
         layout.addWidget(self._any_key_input)
         self._any_hint = _lbl("", 8, color=C.ACC2, align=Qt.AlignmentFlag.AlignLeft)
         layout.addWidget(self._any_hint)
+        self._any_key_preview = _lbl("", 8, color=C.TEXT_DIM, align=Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(self._any_key_preview)
 
         # ── 1. the Live brain ────────────────────────────────────────────────
         layout.addWidget(_lbl("GEMINI LIVE  (voice, camera, the conversation)",
@@ -1005,7 +1008,10 @@ class SetupOverlay(QWidget):
         self._key_input = _field("AIza…   —  leave blank to use a provider below")
         self._key_input.setEchoMode(QLineEdit.EchoMode.Password)
         self._key_input.textChanged.connect(self._on_key_edited)
+        self._key_input.textChanged.connect(self._update_key_previews)
         layout.addWidget(self._key_input)
+        self._key_preview = _lbl("", 8, color=C.TEXT_DIM, align=Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(self._key_preview)
 
         layout.addWidget(_sep())
         # ── 2. any other provider ────────────────────────────────────────────
@@ -1059,7 +1065,10 @@ class SetupOverlay(QWidget):
         self._prov_key_input = _field("API key (not needed for a local server)")
         self._prov_key_input.setEchoMode(QLineEdit.EchoMode.Password)
         self._prov_key_input.textChanged.connect(self._on_prov_key_hint)
+        self._prov_key_input.textChanged.connect(self._update_key_previews)
         layout.addWidget(self._prov_key_input)
+        self._prov_key_preview = _lbl("", 8, color=C.TEXT_DIM, align=Qt.AlignmentFlag.AlignLeft)
+        layout.addWidget(self._prov_key_preview)
 
         add_row = QHBoxLayout(); add_row.setSpacing(6)
         add_btn = QPushButton("＋  ADD PROVIDER")
@@ -1245,6 +1254,7 @@ class SetupOverlay(QWidget):
         if plan["slot"] == "gemini_api_key":
             self._key_input.setText(key)
             self._any_hint.setText(f"✓ {det.label} detected — voice brain set (field 2 below).")
+            self._update_key_previews()
             return
         index = self._combo_index_for(plan["provider_id"])
         if index >= 0:
@@ -1252,6 +1262,7 @@ class SetupOverlay(QWidget):
         self._prov_key_input.setText(key)
         self._any_hint.setText(
             f"✓ Detected: {det.label} — platform set below. Type the model name, then ADD PROVIDER.")
+        self._update_key_previews()
 
     def _on_prov_key_hint(self, _text: str):
         """Hint only, never auto-switch: flag a key/platform mismatch live.
@@ -1442,6 +1453,28 @@ class SetupOverlay(QWidget):
         self._key_banner.setVisible(True)
         self._mark_key_bad(True)
         self._key_input.setFocus()
+
+    @staticmethod
+    def _key_preview_text(text) -> str:
+        """What a key field may show about its contents: first/last 4 + length.
+
+        Enough to tell two keys apart and catch a truncated paste, never
+        enough to reconstruct the key. Under 12 characters only the length
+        shows — first+last would be most of a short secret. The field
+        itself keeps Password echo; this label is the only cleartext.
+        """
+        key = str(text or "").strip()
+        if not key:
+            return ""
+        if len(key) < 12:
+            return f"•••• · {len(key)} chars"
+        return f"{key[:4]}…{key[-4:]} · {len(key)} chars"
+
+    def _update_key_previews(self, *_a):
+        for label, field in ((self._any_key_preview, self._any_key_input),
+                             (self._key_preview, self._key_input),
+                             (self._prov_key_preview, self._prov_key_input)):
+            label.setText(self._key_preview_text(field.text()))
 
     def _on_key_edited(self, _text: str):
         """Typing a replacement key ends the refused state: banner and red

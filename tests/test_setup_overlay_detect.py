@@ -181,5 +181,43 @@ class WrongSlotKeyTests(unittest.TestCase):
         self.assertEqual(self.emitted[0]["gemini_api_key"], "not-a-key-shape")
 
 
+class KeyPreviewTests(unittest.TestCase):
+    """Each key field shows first4…last4 + length (owner request), while
+    the field itself keeps Password echo and its text is never altered."""
+
+    def setUp(self):
+        self.ov = ui.SetupOverlay()
+        self.ov.show()
+        APP.processEvents()
+
+    def tearDown(self):
+        self.ov.close()
+        self.ov.deleteLater()
+
+    def test_gemini_field_previews_first_and_last_four(self):
+        key = "AIza" + "A" * 31 + "wxyz"   # 39 chars, like a real Gemini key
+        self.ov._key_input.setText(key)
+        APP.processEvents()
+        self.assertEqual(self.ov._key_preview.text(), "AIza…wxyz · 39 chars")
+        self.assertEqual(self.ov._key_input.text(), key)
+
+    def test_short_key_shows_only_length(self):
+        self.ov._prov_key_input.setText("gsk_short")
+        APP.processEvents()
+        self.assertEqual(self.ov._prov_key_preview.text(), "•••• · 9 chars")
+
+    def test_empty_key_shows_nothing(self):
+        self.ov._any_key_input.setText("x")
+        self.ov._any_key_input.clear()
+        APP.processEvents()
+        self.assertEqual(self.ov._any_key_preview.text(), "")
+
+    def test_preview_text_helper_bounds(self):
+        show = ui.SetupOverlay._key_preview_text
+        self.assertEqual(show(""), "")
+        self.assertEqual(show("12345678901"), "•••• · 11 chars")
+        self.assertEqual(show("gsk_" + "z" * 40), "gsk_…zzzz · 44 chars")
+
+
 if __name__ == "__main__":
     unittest.main()

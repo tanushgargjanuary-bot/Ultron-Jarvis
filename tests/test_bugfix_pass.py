@@ -463,6 +463,30 @@ class RestartTests(Sandboxed):
         self.assertIn("run.ps1", log)
 
 
+class StartupMarkTests(Sandboxed):
+    """_startup_mark logs elapsed seconds and can never break a launch."""
+
+    def test_startup_mark_logs_elapsed_and_never_raises(self):
+        import main as app_main
+
+        lines = []
+
+        class FakeUI:
+            def write_log(self, text):
+                lines.append(text)
+
+        app_main._startup_mark(FakeUI(), "window shown")
+        self.assertEqual(len(lines), 1)
+        self.assertTrue(lines[0].startswith("SYS: startup — window shown in "))
+        self.assertTrue(lines[0].endswith("s"))
+
+        class BrokenUI:
+            def write_log(self, text):
+                raise RuntimeError("boom")
+
+        app_main._startup_mark(BrokenUI(), "window shown")  # must not raise
+
+
 # ── the first-run screen ────────────────────────────────────────────────────
 
 class SetupScreenTextTests(Sandboxed):
