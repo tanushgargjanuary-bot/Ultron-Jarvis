@@ -98,7 +98,7 @@ edit the module docstring instead and run it again.
 | `ui_windows.py` | 451 | core/ui_windows.py — the Windows side: UI Automation, without moving the mouse. | test_proof_gate, test_ui_bridge, test_ui_control_action |
 | `undo.py` | 365 | core/undo.py — one shared undo stack for every action that changes state. | test_bugfix_pass, test_file_controller_hardening, test_file_processor_undo, test_mute_state, test_suite_providers, test_suite_safety, test_tool_contract, test_unified_undo |
 | `undo_windows.py` | 429 | Windows handle-relative undo primitives. | test_unified_undo |
-| `updater.py` | 222 | core/updater.py — check GitHub for a newer ULTRON, fetch it, stage it beside this install. | test_shipping, test_updater |
+| `updater.py` | 222 | core/updater.py — check GitHub for a newer ULTRON, fetch it, stage it beside this install. | test_bugfix_pass, test_shipping, test_updater |
 | `usage_accounting.py` | 85 | Provider usage normalization without prompts, credentials or guessed units. | test_routing_runtime |
 | `viseme.py` | 279 | Text → mouth shape, fused with the audio the avatar is actually speaking. | test_core_foundation |
 | `voice_style.py` | 134 | core/voice_style.py — make written text survive being spoken. | test_suite_assistant |
@@ -138,7 +138,7 @@ edit the module docstring instead and run it again.
 | `self_healing.py` | 531 | Bounded, evidence-driven repair orchestration and explicit provider escalation. | test_autonomy_upgrades, test_repair_judgment, test_self_healing |
 | `selfupdate.py` | 250 | custom_jarvis/selfupdate.py — update from GitHub without losing the session. | test_shipping |
 | `service.py` | 812 | MARK-hosted service: deterministic skills and evidence-scoped repair. | test_autonomy_upgrades, test_decision_layers, test_gemini_api_version, test_hud_fixes, test_mark_integration, test_metacog_service, test_schedule_packs, test_shipping, test_suite_assistant |
-| `settings.py` | 17 | Isolated deterministic-engine defaults; MARK owns all provider configuration. | test_collect_install, test_config_safety, test_curriculum, test_file_controller_hardening, test_fuzzy, test_local_fallback, test_migrate_legacy, test_mute_state, test_persona_switch_settings, test_providers_panel_reports, test_providers_panel_threads, test_repair_judgment, test_routing_runtime, test_runtime_files_ignored, test_tool_usage_loop, test_triggers, test_ui_settings_writes, test_upstream_sync, test_verify_script |
+| `settings.py` | 17 | Isolated deterministic-engine defaults; MARK owns all provider configuration. | test_bugfix_pass, test_collect_install, test_config_safety, test_curriculum, test_file_controller_hardening, test_fuzzy, test_local_fallback, test_migrate_legacy, test_mute_state, test_persona_switch_settings, test_providers_panel_reports, test_providers_panel_threads, test_repair_judgment, test_routing_runtime, test_runtime_files_ignored, test_tool_usage_loop, test_triggers, test_ui_settings_writes, test_upstream_sync, test_verify_script |
 | `ship.py` | 431 | custom_jarvis/ship.py — sending the work to GitHub without sending a secret. | test_installer, test_readme, test_runtime_files_ignored, test_shipping |
 | `ship_tools.py` | 146 | custom_jarvis/ship_tools.py — the four handles for shipping and updating. | test_shipping |
 | `shortlist.py` | 132 | BM25 ranking: pick the few stored rules that match what was just said. | test_decision_layers |
@@ -268,7 +268,7 @@ edit the module docstring instead and run it again.
 | `verify_display.py` | 162 | Does the window actually draw? Render it and look at the pixels. | test_suite_algorithms |
 | `verify_windows.py` | 386 | What only real Windows can answer, asked on real Windows. | test_suite_algorithms, test_ui_bridge |
 
-## `tests/` — 157 modules, 41,343 lines
+## `tests/` — 157 modules, 41,428 lines
 
 | Module | Lines | What it is | Test |
 |---|---|---|---|
@@ -293,7 +293,7 @@ edit the module docstring instead and run it again.
 | `test_boot_guard.py` | 739 | A change Ultron made to its own code has to survive a start, or it is put back. | — |
 | `test_bootstrap.py` | 410 | tests/test_bootstrap.py — the double-click path. | test_bootstrap, test_suite_safety |
 | `test_branch_report.py` | 53 | Tests for the branch report: parsing, grouping, and the shallow-clone note. | — |
-| `test_bugfix_pass.py` | 633 | tests/test_bugfix_pass.py — defects found by reading the code, not by looking. | test_bugfix_pass |
+| `test_bugfix_pass.py` | 718 | tests/test_bugfix_pass.py — defects found by reading the code, not by looking. | test_bugfix_pass |
 | `test_capability_guide.py` | 97 | Routing checks for the capability guide. | — |
 | `test_check_install.py` | 141 | tests/test_check_install.py — the check that says whether requirements.txt really installed. | test_check_install |
 | `test_child_output.py` | 230 | A background program's output is logged, not thrown away. | — |

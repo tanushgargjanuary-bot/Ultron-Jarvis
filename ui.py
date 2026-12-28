@@ -7604,12 +7604,20 @@ class MainWindow(QMainWindow):
             # choice", keeps the OLD scale — and the button restarts the app to no
             # effect at all. Measured, not assumed: this is the whole feature.
             env.remove("QT_SCALE_FACTOR")
-            kwargs = {}
+            # Instance API, not the static overload: this PyQt6 build's static
+            # startDetached takes (program, arguments, workingDirectory) —
+            # an environment passed positionally there is refused outright
+            # ("argument 3 has unexpected type 'QProcessEnvironment'"), which
+            # is what killed the updater's restart on a real machine. The
+            # instance form carries environment and working directory as
+            # settings, so both survive.
+            proc = QProcess()
+            proc.setProcessEnvironment(env)
             try:
-                kwargs["workingDirectory"] = str(Path(sys.argv[0]).resolve().parent)
-            except Exception:
-                pass
-            ok, _pid = QProcess.startDetached(sys.executable, sys.argv, env, **kwargs)
+                proc.setWorkingDirectory(str(Path(sys.argv[0]).resolve().parent))
+            except Exception as exc:
+                print(f"restart working directory unavailable ({exc})")
+            ok, _pid = proc.startDetached(sys.executable, sys.argv)
         except Exception as exc:
             self._log.append_log(f"ERR: Could not restart — {exc}. Close and reopen.")
             return
@@ -7769,8 +7777,10 @@ class MainWindow(QMainWindow):
             env = QProcessEnvironment.systemEnvironment()
             env.remove("QT_SCALE_FACTOR")   # same reason as _restart_app
             args = [str(new_dir / "main.py"), *sys.argv[1:]]
-            ok, _pid = QProcess.startDetached(
-                sys.executable, args, env, workingDirectory=str(new_dir))
+            proc = QProcess()
+            proc.setProcessEnvironment(env)
+            proc.setWorkingDirectory(str(new_dir))
+            ok, _pid = proc.startDetached(sys.executable, args)
         except Exception as exc:  # noqa: BLE001 — reported in the log with the manual fallback
             self._log.append_log(
                 f"ERR: Could not restart into the new copy — {exc}. "
