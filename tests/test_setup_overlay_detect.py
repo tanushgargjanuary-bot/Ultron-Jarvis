@@ -76,5 +76,70 @@ class PasteAnyKeyTests(unittest.TestCase):
             self.assertIn("Groq", self.ov._any_hint.text())
 
 
+class ReopenedSetupTests(unittest.TestCase):
+    """A setup panel reopened after a refusal must show what is saved and
+    name the box that was refused — blank boxes read as a wiped setup."""
+
+    def setUp(self):
+        self.ov = ui.SetupOverlay()
+        self.ov.show()
+        APP.processEvents()
+
+    def tearDown(self):
+        self.ov.close()
+        self.ov.deleteLater()
+
+    def test_constructor_prefills_saved_setup(self):
+        ov = ui.SetupOverlay(saved_gemini_key="AIza" + "E" * 35)
+        try:
+            self.assertEqual(ov._key_input.text(), "AIza" + "E" * 35)
+        finally:
+            ov.close()
+            ov.deleteLater()
+
+    def test_prefill_shows_saved_key_and_providers(self):
+        entry = self.ov._catalog[0]
+        self.ov.prefill(
+            "AIza" + "A" * 35,
+            [{"id": f"openai_compat@{entry['id']}",
+              "values": {"base_url": "http://127.0.0.1:11434/v1",
+                         "model": "some-model"}}],
+        )
+        self.assertEqual(self.ov._key_input.text(), "AIza" + "A" * 35)
+        self.assertEqual(len(self.ov._added), 1)
+        self.assertEqual(self.ov._added[0]["label"], entry["label"])
+        self.assertEqual(self.ov._added[0]["model"], "some-model")
+
+    def test_prefill_never_overwrites_typed_text(self):
+        self.ov._key_input.setText("typed-by-owner")
+        self.ov.prefill("AIza" + "B" * 35, [])
+        self.assertEqual(self.ov._key_input.text(), "typed-by-owner")
+
+    def test_mark_key_rejected_names_the_gemini_box(self):
+        self.ov._key_input.setText("AIza" + "C" * 35)
+        self.ov.mark_key_rejected()
+        APP.processEvents()
+        self.assertTrue(self.ov._key_banner.isVisible())
+        self.assertIn("AIza", self.ov._key_banner.text())
+        self.assertIn("GEMINI LIVE", self.ov._key_banner.text())
+        self.assertTrue(self.ov._key_bad)
+
+    def test_typing_a_replacement_clears_the_rejected_state(self):
+        self.ov._key_input.setText("AIza" + "C" * 35)
+        self.ov.mark_key_rejected()
+        self.ov._key_input.setText("AIza" + "D" * 35)
+        self.assertFalse(self.ov._key_banner.isVisible())
+        self.assertFalse(self.ov._key_bad)
+
+    def test_submit_refuses_the_unchanged_rejected_key(self):
+        self.ov._key_input.setText("AIza" + "C" * 35)
+        self.ov.mark_key_rejected()
+        emitted = []
+        self.ov.done.connect(emitted.append)
+        self.ov._submit()
+        self.assertEqual(emitted, [])
+        self.assertIn("same key Google just refused", self.ov._error.text())
+
+
 if __name__ == "__main__":
     unittest.main()

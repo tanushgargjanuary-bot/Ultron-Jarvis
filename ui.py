@@ -900,7 +900,7 @@ class SetupOverlay(QWidget):
 
     _OW, _OH = 660, 660
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, saved_gemini_key="", saved_providers=None):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         self.setStyleSheet(f"""
@@ -915,6 +915,7 @@ class SetupOverlay(QWidget):
         self._sel_os = detected
         self._added: list[dict] = []
         self._key_bad = False
+        self._rejected_key = ""
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(26, 18, 26, 18)
@@ -951,6 +952,12 @@ class SetupOverlay(QWidget):
         layout.addWidget(_lbl("◈  INITIALISATION", 13, True))
         layout.addWidget(_lbl(f"Configure {identity.NAME} — one brain, or several.",
                               8, color=C.PRI_DIM))
+        # Shown only when reopened because Google refused the saved Gemini
+        # key: names the box that needs the new key (see mark_key_rejected).
+        self._key_banner = _lbl("", 9, color=C.RED, align=Qt.AlignmentFlag.AlignLeft)
+        self._key_banner.setWordWrap(True)
+        self._key_banner.setVisible(False)
+        layout.addWidget(self._key_banner)
         layout.addWidget(_sep())
 
         # ── 0. paste any key; the platform is recognised ─────────────────────
@@ -977,6 +984,7 @@ class SetupOverlay(QWidget):
                               8, color=C.TEXT_DIM, align=Qt.AlignmentFlag.AlignLeft))
         self._key_input = _field("AIza…   —  leave blank to use a provider below")
         self._key_input.setEchoMode(QLineEdit.EchoMode.Password)
+        self._key_input.textChanged.connect(self._on_key_edited)
         layout.addWidget(self._key_input)
 
         layout.addWidget(_sep())
@@ -1089,6 +1097,7 @@ class SetupOverlay(QWidget):
         layout.addWidget(init_btn)
 
         self._on_service_changed(0)
+        self.prefill(saved_gemini_key, saved_providers)
 
     def hideEvent(self, event):
         """Repaint the HUD underneath.
@@ -1332,6 +1341,7 @@ class SetupOverlay(QWidget):
                 QPushButton:hover {{ color: {C.RED}; border-color: {C.RED}; }}
             """)
             kill.clicked.connect(lambda _, pid=row["id"]: self._remove_provider(pid))
+            kill.setToolTip("Remove this provider.")
             box.addWidget(kill)
             self._added_box.addWidget(line)
 
@@ -1363,6 +1373,64 @@ class SetupOverlay(QWidget):
                     }}
                 """)
 
+    def prefill(self, gemini_key="", providers=None):
+        """Show what is already saved, so a reopened setup does not look wiped.
+
+        Nothing was lost on disk — apply_first_run merges and ignores blanks —
+        but a blank-looking panel reads as "nothing saved", and after a refusal
+        it cannot say which box the refusal was about. Password-echo fields
+        show their dots, so "saved" reads differently from "empty". Providers
+        arrive as config rows ({id, values}); the label comes from this panel's
+        own catalog, the same source the combo is built from. Fields the owner
+        has already typed into are never overwritten.
+        """
+        key = str(gemini_key or "").strip()
+        if key and not self._key_input.text().strip():
+            self._key_input.setText(key)
+        labels = {entry.get("id"): entry.get("label", "")
+                  for entry in self._catalog if isinstance(entry, dict)}
+        rows = []
+        for row in providers or []:
+            if not isinstance(row, dict) or not row.get("id"):
+                continue
+            pid = str(row["id"])
+            values = row.get("values") if isinstance(row.get("values"), dict) else {}
+            service = pid.split("@", 1)[-1]
+            rows.append({"id": pid,
+                         "label": row.get("label") or labels.get(service) or service,
+                         "model": str(values.get("model", "") or ""),
+                         "values": dict(values)})
+        if rows and not self._added:
+            self._added = rows
+            self._prov_hint.setText(f"{len(rows)} added")
+            self._refresh_added()
+
+    def mark_key_rejected(self):
+        """The reopened-because-refused state: name the box, mark it, focus it.
+
+        Without this the panel came back blank and identical to first run, so
+        the owner could not tell whether Google had refused the Gemini key or
+        a provider key was wanted — and resubmitting the same refused key
+        looped straight back here. The banner says which box; _submit refuses
+        the unchanged key by name.
+        """
+        self._rejected_key = self._key_input.text().strip()
+        self._key_banner.setText(
+            "The GEMINI LIVE key was refused by Google. Paste a Google AI Studio "
+            "key (starts with AIza…) into the GEMINI LIVE box — a Groq, OpenAI or "
+            "DeepSeek key in a provider row cannot open the voice session.")
+        self._key_banner.setVisible(True)
+        self._mark_key_bad(True)
+        self._key_input.setFocus()
+
+    def _on_key_edited(self, _text: str):
+        """Typing a replacement key ends the refused state: banner and red
+        border clear, and the unchanged-key guard in _submit no longer applies
+        because the text itself has changed."""
+        if self._key_bad or self._key_banner.isVisible():
+            self._key_banner.setVisible(False)
+            self._mark_key_bad(False)
+
     def _mark_key_bad(self, bad: bool):
         """One border, set or cleared — not a new stylesheet on every click.
 
@@ -1390,6 +1458,16 @@ class SetupOverlay(QWidget):
         Emits `done` with the operating system, the key and the added providers.
         """
         key = self._key_input.text().strip()
+        if key and self._rejected_key and key == self._rejected_key:
+            # Resubmitting the refused key unchanged would reconnect with it,
+            # be refused again, and reopen this panel — the loop the owner
+            # was stuck in, with no hint which box mattered.
+            self._error.setText(
+                "That is the same key Google just refused — paste a different "
+                "AIza… key into the GEMINI LIVE box.")
+            self._mark_key_bad(True)
+            self._key_input.setFocus()
+            return
         if not key and not self._added:
             self._error.setText("Paste an API key at the top, or add at least one provider below.")
             self._mark_key_bad(True)
@@ -2147,6 +2225,7 @@ class PluginManagerOverlay(QWidget):
         row.addWidget(lbl, stretch=1)
 
         btn = QPushButton()
+        btn.setToolTip("Enable or disable this plugin.")
         btn.setFixedSize(72, 24)
         btn.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
         if not p["valid"]:
@@ -3392,11 +3471,13 @@ class ProvidersOverlay(_HudOverlay):
             f"QLineEdit:focus {{ border-color: {C.PRI_DIM}; }}")
         return w
 
-    def _btn(self, text: str, slot, colour: str = None) -> QPushButton:
+    def _btn(self, text: str, slot, colour: str | None = None, tip: str | None = None) -> QPushButton:
         """Build a small outlined button in the panel's style that calls `slot` when clicked. `colour`
         sets the text colour.
         """
         b = QPushButton(text)
+        if tip:
+            b.setToolTip(tip)
         b.setFixedHeight(25)
         b.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
         b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -3753,7 +3834,8 @@ class ProvidersOverlay(_HudOverlay):
                 lambda _=0, p=pid: self._toggle_more(p)))
         if not decl.get("_available", True) and decl.get("install"):
             brow.addWidget(self._btn(f"INSTALL {decl['install']}",
-                                     lambda _=0, p=pid: self._install(p), C.ACC2))
+                                     lambda _=0, p=pid: self._install(p), C.ACC2,
+                                     tip="Install the package this provider needs."))
         brow.addStretch(1)
         holder = QWidget()
         holder.setStyleSheet("background: transparent; border: none;")
@@ -4429,6 +4511,7 @@ class PluginSettingsOverlay(QWidget):
                 w.setFixedHeight(28)
                 w.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
                 w.setCursor(Qt.CursorShape.PointingHandCursor)
+                w.setToolTip(f"{label}: on/off.")
                 self._style_toggle(w)
                 w.toggled.connect(lambda _=False, b=w: self._style_toggle(b))
             else:  # text / password
@@ -4450,6 +4533,7 @@ class PluginSettingsOverlay(QWidget):
         if isinstance(action, dict) and callable(action.get("run")):
             form.addSpacing(2)
             ab = QPushButton(str(action.get("label") or "TEST"))
+            ab.setToolTip(str(action.get("description") or action.get("label") or "Run this test."))
             ab.setFixedHeight(30)
             ab.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
             ab.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -4585,6 +4669,8 @@ class MainWindow(QMainWindow):
     _quiz_sig       = pyqtSignal(str, object, object)  # (topic, questions, grader)
     _quiz_hide_sig  = pyqtSignal()
     _review_sig     = pyqtSignal(str, str, object, object)  # document review payload
+    _upd_progress_sig = pyqtSignal(str)      # update download progress (worker thread)
+    _upd_done_sig     = pyqtSignal(object)   # core.updater result dict (worker thread)
 
     def __init__(self, face_path: str):
         super().__init__()
@@ -4878,7 +4964,9 @@ class MainWindow(QMainWindow):
         self._state_sig.connect(self._apply_state)
         self._content_sig.connect(self._show_content)
         self._codejob_sig.connect(self._show_code_job)
-        self._reconfig_sig.connect(self._show_setup)
+        # Reconfig only ever fires on a refused Gemini key (main.py's key-kind
+        # branch), so the panel opens in the state that names that box.
+        self._reconfig_sig.connect(lambda: self._show_setup(key_rejected=True))
         self._camera_sig.connect(self._show_camera_frame)
         self._confirm_sig.connect(self._show_confirm_banner)
         self._confirm_hide_sig.connect(self._hide_confirm_banner)
@@ -4930,6 +5018,17 @@ class MainWindow(QMainWindow):
         sc_auto.activated.connect(self._scale_auto)
         sc_restart = QShortcut(QKeySequence("Ctrl+Shift+R"), self)
         sc_restart.activated.connect(self._restart_app)
+        # Hover help for every button, and a quiet update check a few
+        # seconds in (throttled inside core.updater; see there). Guarded:
+        # help/update wiring must never be able to break window creation.
+        try:
+            polish_button_tips(self)
+            self._upd_progress_sig.connect(self._on_upd_progress)
+            self._upd_done_sig.connect(self._on_upd_done)
+            self._refresh_update_btn()
+            QTimer.singleShot(6000, self._maybe_auto_check_updates)
+        except Exception:  # noqa: BLE001, S110, B110
+            pass
 
     def _scale_step(self, direction: int):
         """Change the saved interface scale by one 5% step, and say so."""
@@ -5730,6 +5829,15 @@ class MainWindow(QMainWindow):
         self._persona_btn.clicked.connect(self._open_persona_menu)
         lay.addSpacing(4)
         lay.addWidget(self._persona_btn)
+        lay.addSpacing(4)
+        self._update_btn = QPushButton("UPDATE ULTRON")
+        self._update_btn.setFixedHeight(26)
+        self._update_btn.setFont(QFont("Courier New", 9, QFont.Weight.Bold))
+        self._update_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._update_btn.setToolTip(_UPDATE_TIP_DEFAULT)
+        self._update_btn.setStyleSheet(self._drawer_btn.styleSheet())
+        self._update_btn.clicked.connect(self._on_update_clicked)
+        lay.addWidget(self._update_btn)
         lay.addStretch()
 
         mid = QVBoxLayout(); mid.setSpacing(1)
@@ -7188,6 +7296,15 @@ class MainWindow(QMainWindow):
         if not hasattr(self, '_wake_btn'):
             return
         st = self._wake_state()
+        self._wake_btn.setToolTip(
+            "Say the wake word to talk hands-free. Not downloaded yet — "
+            "clicking downloads the wake-word model (one-time)."
+            if not st["ready"] else
+            "Wake word on — say the wake word and ULTRON starts listening."
+            if st["enabled"] else
+            "Wake word off — click to turn hands-free listening on.")
+        self._wake_sleep_btn.setToolTip(
+            "Sleep or wake ULTRON right now, without saying the wake word.")
         _on = f"""
             QPushButton {{ background: #001a08; color: {C.GREEN};
                 border: 1px solid {C.GREEN_D}; border-radius: 3px;
@@ -7402,11 +7519,14 @@ class MainWindow(QMainWindow):
         helper is running right now: the program may be missing, and `_toggle_watch` says so."""
         if hasattr(self, '_watch_btn'):
             _style_toggle_btn(self._watch_btn, "◈  FREEZE WATCH", enabled)
+            self._watch_btn.setToolTip(
+                "Freeze watch — notices if ULTRON freezes. Takes effect next launch.")
 
     def _update_brief_btn(self, enabled: bool):
         """Draw the morning-brief button as ON (green) or OFF (dim)."""
         if hasattr(self, '_brief_btn'):
             _style_toggle_btn(self._brief_btn, "☀  MORNING BRIEF", enabled)
+            self._brief_btn.setToolTip("Turn the morning briefing on or off.")
 
     # ── Customization ────────────────────────────────────────────────────────────
 
@@ -7441,6 +7561,7 @@ class MainWindow(QMainWindow):
         ov.saved.connect(self._apply_name_update)
         ov.restart_requested.connect(self._restart_app)
         ov.show()
+        polish_button_tips(ov)
         self._customize_overlay = ov
 
     def _restart_app(self):
@@ -7472,6 +7593,174 @@ class MainWindow(QMainWindow):
         if not ok:
             self._log.append_log("ERR: Could not restart — close it and open it again.")
             return
+        self.close()
+
+    # ── Updates (core/updater.py) ─────────────────────────────────────────
+    # The worker thread only computes and emits signals (the house rule for
+    # threads here); this window does the logging, the asking and the restart.
+
+    def _refresh_update_btn(self, result=None) -> None:
+        """Paint the header update button for the state we know: ready or not."""
+        btn = getattr(self, "_update_btn", None)
+        if btn is None:
+            return
+        ready = bool(result and result.get("status") in ("ready", "staged"))
+        if not ready:
+            try:
+                from core.updater import read_state
+                st = read_state(BASE_DIR)
+                ready = bool(st.get("latest_seen_sha") and st.get("sha")
+                             and st.get("latest_seen_sha") != st.get("sha"))
+            except Exception:  # noqa: BLE001 — state is a hint, never fatal
+                ready = False
+        if ready:
+            btn.setText("UPDATE READY")
+            btn.setToolTip(_UPDATE_TIP_READY)
+        else:
+            btn.setText("UPDATE ULTRON")
+            btn.setToolTip(_UPDATE_TIP_DEFAULT)
+
+    def _start_update_worker(self, check_only: bool) -> None:
+        thread = getattr(self, "_upd_thread", None)
+        if thread is not None and thread.is_alive():
+            self._log.append_log("SYS: Already checking for updates…")
+            return
+        btn = getattr(self, "_update_btn", None)
+        if btn is not None:
+            btn.setEnabled(False)
+            btn.setText("CHECKING…")
+        thread = threading.Thread(
+            target=self._upd_worker, args=(bool(check_only),), daemon=True)
+        self._upd_thread = thread
+        thread.start()
+
+    def _upd_worker(self, check_only: bool) -> None:
+        """Worker thread: run core.updater, report back only through signals."""
+        try:
+            from core.updater import prepare
+            result = prepare(
+                BASE_DIR, download=not check_only,
+                log=lambda msg: self._upd_progress_sig.emit(str(msg)))
+        except Exception as exc:  # noqa: BLE001 — prepare promises never to raise; belt and braces
+            result = {"status": "failed", "detail": str(exc)}
+        if not isinstance(result, dict):
+            result = {"status": "failed", "detail": "update check returned nothing"}
+        result["check_only"] = bool(check_only)
+        self._upd_done_sig.emit(result)
+
+    def _maybe_auto_check_updates(self) -> None:
+        """Quiet launch-time check, throttled inside core.updater (6 hours)."""
+        # Headless runs (CI, proofs, tests) never check: an offline suite
+        # must not discover the network, threads or files mid-test.
+        if os.environ.get("QT_QPA_PLATFORM") == "offscreen":
+            return
+        try:
+            from core.updater import should_check
+            if should_check(BASE_DIR):
+                self._start_update_worker(check_only=True)
+        except Exception:  # noqa: BLE001, S110, B110
+            pass
+
+    def _on_update_clicked(self) -> None:
+        self._start_update_worker(check_only=False)
+
+    def _on_upd_progress(self, msg: str) -> None:
+        try:
+            self._log.append_log(msg)
+            if "ownload" in msg:
+                btn = getattr(self, "_update_btn", None)
+                if btn is not None:
+                    btn.setText("DOWNLOADING…")
+        except Exception:  # noqa: BLE001, S110, B110 — the window may already be gone (tests delete it)
+            pass
+
+    def _on_upd_done(self, result) -> None:
+        result = result if isinstance(result, dict) else {}
+        try:
+            btn = getattr(self, "_update_btn", None)
+            if btn is not None:
+                btn.setEnabled(True)
+            status = str(result.get("status") or "failed")
+            if status == "failed":
+                # A background check that found no network is not news; a manual
+                # click that failed is, so say so only then.
+                if not result.get("check_only"):
+                    detail = str(result.get("detail") or "unknown error")
+                    self._log.append_log(f"ERR: Update check failed — {detail}")
+                self._refresh_update_btn()
+                return
+            if status == "current":
+                when = str(result.get("date") or "just now")
+                self._log.append_log(f"SYS: ULTRON is up to date (checked {when}).")
+                self._refresh_update_btn()
+                return
+            if status == "newer":
+                self._log.append_log(
+                    "SYS: A newer ULTRON is on GitHub — press UPDATE ULTRON "
+                    "(top-right) to download it beside this copy and restart into it.")
+                self._refresh_update_btn(result)
+                return
+            # ready / staged: a finished copy is waiting beside this one.
+            path = str(result.get("path") or "")
+            self._log.append_log(f"SYS: Update downloaded to {path}")
+            self._refresh_update_btn(result)
+            ov = ConfirmBanner(
+                "Update downloaded",
+                f"New copy:\n{path}\n\nYour keys and settings (config) were "
+                "copied over automatically. Restart into the new copy now?\n"
+                "This copy stays untouched — delete the old folder whenever.",
+                parent=self.centralWidget())
+            ov.answered.connect(lambda ok, p=path: self._on_update_restart_choice(ok, p))
+            self._centre_overlay(ov)
+            self._update_overlay = ov
+        except Exception:  # noqa: BLE001, S110, B110 — the window may already be gone (tests delete it)
+            pass
+
+    def _on_update_restart_choice(self, accepted: bool, path: str) -> None:
+        ov = getattr(self, "_update_overlay", None)
+        try:
+            if ov is not None:
+                ov.hide()
+                ov.deleteLater()
+                self._update_overlay = None
+            if accepted and path:
+                self._restart_into(path)
+            elif path:
+                self._log.append_log(
+                    f"SYS: New copy is waiting at {path} — press UPDATE ULTRON "
+                    "again or open that folder's run.ps1 when ready.")
+        except Exception:  # noqa: BLE001, S110, B110 — the window may already be gone (tests delete it)
+            pass
+
+    def _restart_into(self, new_dir) -> None:
+        """Restart into a freshly downloaded copy, mirroring `_restart_app`.
+
+        Same interpreter, new folder: the environment this session already runs
+        on carries the dependencies, so the new copy starts without waiting for
+        its own first-run install. If a future update adds a package, the log
+        line below says to run the new folder's run.ps1 once.
+        """
+        new_dir = Path(str(new_dir))
+        try:
+            from PyQt6.QtCore import QProcess, QProcessEnvironment
+            env = QProcessEnvironment.systemEnvironment()
+            env.remove("QT_SCALE_FACTOR")   # same reason as _restart_app
+            args = [str(new_dir / "main.py"), *sys.argv[1:]]
+            ok, _pid = QProcess.startDetached(
+                sys.executable, args, env, workingDirectory=str(new_dir))
+        except Exception as exc:  # noqa: BLE001 — reported in the log with the manual fallback
+            self._log.append_log(
+                f"ERR: Could not restart into the new copy — {exc}. "
+                f"Open {new_dir} and run run.ps1.")
+            return
+        if not ok:
+            self._log.append_log(
+                f"ERR: Could not restart into the new copy. "
+                f"Open {new_dir} and run run.ps1.")
+            return
+        self._log.append_log(
+            "SYS: Restarting into the updated copy… (if it complains about "
+            "packages, close it and run the new folder's run.ps1 once)")
         self.close()
 
     def _preview_ui_color(self, hex_color: str):
@@ -7545,6 +7834,7 @@ class MainWindow(QMainWindow):
         )
         ov.show()
         ov.raise_()
+        polish_button_tips(ov)
 
     # ── Audio devices ────────────────────────────────────────────────────────
 
@@ -7808,7 +8098,7 @@ class MainWindow(QMainWindow):
         )
         ov.raise_()
 
-    def _show_setup(self):
+    def _show_setup(self, key_rejected: bool = False):
         """Show the first-run setup panel, making sure there is only ever one.
 
         The invalid-key path calls `prompt_reconfig` each time, and each call used to build another
@@ -7816,6 +8106,24 @@ class MainWindow(QMainWindow):
         typed in it lost. An existing panel is reused, even before the window has been shown. The
         panel is placed now and again on the next event-loop turn, when the window has a real size.
         """
+        # What is already saved, read fresh at every show: the panel is reused
+        # across shows, and the config may have changed under it. Shown in the
+        # panel so a reopen never looks wiped; `key_rejected` is the refusal
+        # case, where the GEMINI LIVE box is named, marked and focused.
+        saved_key = ""
+        saved_providers = []
+        try:
+            from memory.config_manager import get_gemini_key, get_providers
+            saved_key = get_gemini_key() or ""
+            creds = get_providers().get("creds")
+            if isinstance(creds, dict):
+                saved_providers = [
+                    {"id": pid, "values": dict(vals)}
+                    for pid, vals in creds.items()
+                    if isinstance(vals, dict) and vals
+                ]
+        except Exception:
+            pass
         # One panel, ever. The invalid-key path calls prompt_reconfig, and each
         # call used to build another SetupOverlay on top of the last one: two
         # identical panels, the older one still wired to the same handler, and
@@ -7825,21 +8133,28 @@ class MainWindow(QMainWindow):
             # A panel that exists is the panel to reuse — including before this
             # window has been shown, where nothing reports itself visible yet.
             if existing.isVisible() or not self.isVisible():
+                existing.prefill(saved_key, saved_providers)
                 self._place_overlay(existing, SetupOverlay._OW, SetupOverlay._OH)
                 existing.show()
                 existing.raise_()
+                if key_rejected:
+                    existing.mark_key_rejected()
                 return
             existing.deleteLater()
             self._overlay = None
-        ov = SetupOverlay(self.centralWidget())
+        ov = SetupOverlay(self.centralWidget(), saved_gemini_key=saved_key,
+                          saved_providers=saved_providers)
         ov.done.connect(self._on_setup_done)
         ov.show()
+        polish_button_tips(ov)
         self._overlay = ov
         # Place it now, and again on the next event-loop turn — by then the window
         # has a real size even when this runs during construction.
         self._place_overlay(ov, SetupOverlay._OW, SetupOverlay._OH)
         QTimer.singleShot(0, lambda o=ov: self._place_overlay(
             o, SetupOverlay._OW, SetupOverlay._OH))
+        if key_rejected:
+            ov.mark_key_rejected()
 
     def _on_health_result(self, text: str):
         """Type a health-check report into the log, one predetermined line at a time."""
@@ -8236,3 +8551,96 @@ class JarvisUI:
     @property
     def assistant_name(self) -> str:
         return self._win._assistant_name
+
+
+# ── Button help (tooltips) ───────────────────────────────────────────────────
+#
+# Hover text for the window's buttons, in plain words: what the button does and
+# what it changes. The map is keyed on button text because most buttons never
+# move; buttons whose text changes with state (wake word, push-to-talk, HUD
+# style, the freeze-watch and morning-brief switches) set their own tooltip in
+# their refresh method, in the same house style. Polish never overwrites a
+# tooltip that is already there — a button that set its own wins, always.
+
+_UPDATE_TIP_DEFAULT = (
+    "Check GitHub for a newer ULTRON. If there is one, download it to a fresh "
+    "folder beside this copy, carry your keys and settings (config) over "
+    "automatically, then offer to restart into it. This copy is never "
+    "overwritten — delete the old folder whenever you're happy with the new one."
+)
+_UPDATE_TIP_READY = (
+    "A newer ULTRON is on GitHub. Click to download it beside this copy "
+    "(keys/settings carry over) and restart into it."
+)
+
+_BUTTON_TIPS = {
+    "CLOSE": "Close this panel.",
+    "✕": "Close this panel.",
+    "✕  CLOSE": "Close the camera preview.",
+    "DISMISS  ✕": "Dismiss this notice.",
+    "CANCEL": "Cancel — nothing is changed.",
+    "▸  CONFIRM": "Yes — do it.",
+    "▸": "Send the typed message.",
+    "✋  INTERRUPT  [ESC]": "Stop whatever ULTRON is doing right now — speech, tasks, sounds (Esc).",
+    "🎙  MICROPHONE ACTIVE": "Mute or unmute the microphone.",
+    "🎙  MICROPHONE MUTED": "Mute or unmute the microphone.",
+    "⊞  CREATE DESKTOP SHORTCUT": "Put a ULTRON shortcut on the desktop.",
+    "◉  AUTO-START: OFF": "Start ULTRON automatically when the computer starts.",
+    "◉  AUTO-START: ON": "Start ULTRON automatically when the computer starts.",
+    "⚙  CUSTOMISE ASSISTANT": "Persona, your name, colours, theme and voice.",
+    "🎧  AUDIO DEVICES": "Choose the microphone and speaker, and test them.",
+    "🧠  MEMORY": "See and manage what ULTRON remembers.",
+    "🧩  PLUGINS": "Turn plugins on/off and see which are broken.",
+    "🛠  TOOLS": "Diagnostics and helpers, including the health check.",
+    "⚙  PLUGIN SETTINGS": "Each plugin's own settings page.",
+    "🔌  ENGINE && PROVIDERS": "The engine (Gemini Live or a provider pipeline), its keys and models.",
+    "CUSTOM: SELECT WORKSPACE": "Choose the folder the custom workspace and skills use.",
+    "CUSTOM: WORKSPACE SKILLS": "List the skills available in the selected workspace.",
+    "CUSTOM: STATUS / EVIDENCE": "Show the workspace task's status and evidence.",
+    "CUSTOM: INSIGHTS / NEXT STEPS": "Your saved insights, and suggested next steps.",
+    "CUSTOM: STOP TASK": "Stop the currently running workspace task.",
+    "⛶  FULLSCREEN  [F11]": "Toggle fullscreen (F11).",
+    "⊞  Windows": "This assistant will run on Windows.",
+    "  macOS": "This assistant will run on macOS.",
+    "🐧  Linux": "This assistant will run on Linux.",
+    "＋  ADD PROVIDER": "Add another provider row. Paste any API key and ULTRON detects which provider it belongs to.",
+    "▸  INITIALISE SYSTEMS": "Save this setup (system, keys, providers) and start.",
+    "⟲  RESTART TO APPLY": "Restart ULTRON so the new interface scale takes effect.",
+    "DEFAULT": "Reset the interface colour to the classic cyan default.",
+    "▸  APPLY CHANGES": "Save the name, persona, colour and voice changes.",
+    "▸  RUN HEALTH CHECK": "Run the built-in diagnostics and print the report in the activity log.",
+    "▸  APPLY": "Use the selected audio devices.",
+    "▸  SAVE": "Save these settings.",
+    "▸  SAVE  &&  APPLY": "Save the engine/provider settings and switch to them now.",
+    "TEST": "Test this now and report what happened.",
+    "↻ REFRESH": "Refresh this provider's model/voice list.",
+    "⌄ MORE": "Show advanced settings for this provider.",
+    "⌃ LESS": "Hide the advanced settings.",
+    "TRANSLATE": "Send this clipboard text to the chat, translated into English.",
+    "SUMMARISE": "Send this clipboard text to the chat for a summary.",
+    "EXPLAIN": "Send this clipboard text to the chat for an explanation.",
+    "FIX": "Send this clipboard text to the chat to fix its grammar and spelling.",
+    "🔇  SOUND OFF": "Turn the video's sound on or off.",
+    "🔊  SOUND ON": "Turn the video's sound on or off.",
+}
+
+
+def polish_button_tips(root) -> None:
+    """Give every button under `root` its plain-words tooltip from _BUTTON_TIPS.
+
+    Buttons are matched on their current text, so a stateful button keeps the
+    tooltip it was first polished with — which is the point: the tip explains
+    the feature, and the features here set their own state-aware tips anyway.
+    Never overwrites a tooltip that is already set, and never raises: help
+    text must not be able to break a window opening.
+    """
+    try:
+        buttons = root.findChildren(QPushButton)
+    except Exception:  # noqa: BLE001, B110 — help text must never break a window opening
+        return
+    for btn in buttons:
+        if btn.toolTip():
+            continue
+        tip = _BUTTON_TIPS.get(btn.text())
+        if tip:
+            btn.setToolTip(tip)
