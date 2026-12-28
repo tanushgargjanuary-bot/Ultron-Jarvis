@@ -3060,11 +3060,8 @@ class JarvisLive:
         """
         self._live_model = str(live_model or "")
         if self._engine_caps is None:
-            client = genai.Client(
-                api_key=_get_api_key(),
-                http_options={"api_version":
-                              "v1alpha" if self._enhanced_live else "v1beta"},
-            )
+            client = _gemini.live_client(
+                _get_api_key(), "v1alpha" if self._enhanced_live else "v1beta")
             async with client.aio.live.connect(model=live_model,
                                                config=config) as session:
                 yield session
