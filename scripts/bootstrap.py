@@ -13,6 +13,14 @@ works" is true on a machine that has never seen this project. Three jobs:
   3. Fetch the Playwright browsers. Skiddable on purpose: set ULTRON_SKIP_BROWSERS=1
      to start the app now and download the browser engines later.
 
+Installing is preceded by a prefetch phase (skippable with ULTRON_PREFETCH=0):
+pip's resolution report names exactly which files the install will need, and
+they are downloaded a few at a time — by the experimental Blood helper in
+native/prefetch/ when its binary is present, else by a thread pool here —
+then SHA-256-verified against pip's own hashes, then installed from disk.
+Any failure anywhere falls back to the plain one-shot install; prefetch
+can only ever save time.
+
 Before any of that, on every launch, it asks `core/boot_guard.py` about the last change Ultron made
 to its own code: one that was started and never stayed up is put back, so a bad self-change costs
 one failed start and not a program that cannot open. See `check_the_last_self_change`.
@@ -37,19 +45,25 @@ requirements.txt is added once, not twice.
 
 from __future__ import annotations
 
+import concurrent.futures
 import hashlib
 import importlib.util
+import json
 import os
+import platform
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import urllib.parse
+import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
 # Bumped when this file's own logic changes, so an existing install re-runs it.
-_VERSION = b"ultron-bootstrap-v2"
+_VERSION = b"ultron-bootstrap-v3"
 
 LOG_PATH = ROOT / "setup-log.txt"
 MARKER_NAME = ".ultron-ready"
@@ -62,6 +76,12 @@ MAX_PY = (3, 13)
 _EXTRA_CRITICAL = ("PyQt6.QtWidgets",)
 
 _SKIP_BROWSERS = "ULTRON_SKIP_BROWSERS"
+
+# Prefetch phase: set ULTRON_PREFETCH=0 to install the plain way;
+# ULTRON_PREFETCH_JOBS (1..8) tunes how many files download at once.
+_PREFETCH_OFF_ENV = "ULTRON_PREFETCH"
+_PREFETCH_JOBS_ENV = "ULTRON_PREFETCH_JOBS"
+_PREFETCH_BIN_DIR = Path("native") / "prefetch" / "bin"
 
 
 def configure_console() -> None:
@@ -149,6 +169,153 @@ def _pip(*args: str) -> list[str]:
     ]
 
 
+def _prefetch_jobs() -> int:
+    """Parallel downloads at once. ULTRON_PREFETCH_JOBS overrides (1..8)."""
+    try:
+        jobs = int(os.environ.get(_PREFETCH_JOBS_ENV, ""))
+    except (TypeError, ValueError):
+        jobs = 4
+    return max(1, min(8, jobs))
+
+
+def prefetch_items_from_report(report: dict) -> list[tuple[str, str, str]] | None:
+    """(filename, url, sha256) per distribution pip resolved to install.
+
+    None when the report lacks anything the prefetch needs — the caller
+    then skips prefetch and installs the ordinary way.
+    """
+    items = []
+    for entry in report.get("install", []):
+        info = entry.get("download_info") or {}
+        url = info.get("url") or ""
+        hashes = (info.get("archive_info") or {}).get("hashes") or {}
+        sha256 = hashes.get("sha256") or ""
+        filename = Path(urllib.parse.unquote(urllib.parse.urlparse(url).path)).name if url else ""
+        if not url or not sha256 or not filename:
+            return None
+        items.append((filename, url, sha256))
+    return items or None
+
+
+def resolve_prefetch_items(log_path: Path) -> list[tuple[str, str, str]] | None:
+    """Ask pip what it would install (dry-run report) without installing."""
+    if os.environ.get(_PREFETCH_OFF_ENV, "").strip() == "0":
+        return None
+    requirements = ROOT / "requirements.txt"
+    if not requirements.is_file():
+        return None
+    with tempfile.NamedTemporaryFile("w", suffix="-report.json", delete=False) as handle:
+        report_path = Path(handle.name)
+    try:
+        args = [
+            sys.executable, "-m", "pip", "install", "--dry-run",
+            "--report", str(report_path), "--disable-pip-version-check",
+            "--no-input", "-r", str(requirements),
+        ]
+        if run_logged(args, log_path, echo=False) != 0:
+            return None
+        try:
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return prefetch_items_from_report(report)
+    finally:
+        report_path.unlink(missing_ok=True)
+
+
+def _sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _prefetch_file_ok(item: tuple[str, str, str], wheels_dir: Path) -> bool:
+    filename, _url, sha256 = item
+    target = wheels_dir / filename
+    try:
+        return target.is_file() and _sha256_of(target) == sha256
+    except OSError:
+        return False
+
+
+def _download_one(item: tuple[str, str, str], wheels_dir: Path) -> bool:
+    """Fetch one prefetched file (streamed, hash-checked). Never raises."""
+    filename, url, sha256 = item
+    if _prefetch_file_ok(item, wheels_dir):
+        return True
+    target = wheels_dir / filename
+    part = wheels_dir / (filename + ".part")
+    try:
+        request = urllib.request.Request(url, headers={"User-Agent": "ultron-bootstrap"})
+        with urllib.request.urlopen(request, timeout=120) as response, part.open("wb") as out:
+            shutil.copyfileobj(response, out, length=1024 * 1024)
+        if _sha256_of(part) != sha256:
+            part.unlink(missing_ok=True)
+            return False
+        part.replace(target)
+        return True
+    except Exception:  # noqa: BLE001 - any fetch failure just falls back to pip
+        part.unlink(missing_ok=True)
+        return False
+
+
+def download_prefetch(items: list[tuple[str, str, str]], wheels_dir: Path) -> bool:
+    """Download (or repair) every item with a small thread pool.
+
+    Files already present with the right hash are kept, which is what makes
+    this usable as the gap-filler behind the Blood helper too.
+    """
+    jobs = _prefetch_jobs()
+    missing = [item for item in items if not _prefetch_file_ok(item, wheels_dir)]
+    if not missing:
+        return True
+    print(f"Downloading {len(missing)} package file(s), {jobs} at a time "
+          f"({len(items) - len(missing)}/{len(items)} already on disk) …", flush=True)
+    failed = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=jobs) as pool:
+        futures = {pool.submit(_download_one, item, wheels_dir): item for item in missing}
+        for future in concurrent.futures.as_completed(futures):
+            if not future.result():
+                failed.append(futures[future][0])
+                print(f"  prefetch failed: {futures[future][0]}", flush=True)
+    return not failed and all(_prefetch_file_ok(item, wheels_dir) for item in items)
+
+
+def _blood_prefetch_binary() -> Path | None:
+    """The experimental Blood downloader for this platform, when shipped."""
+    system = platform.system().lower()
+    machine = platform.machine().lower()
+    if system == "windows" and machine in ("amd64", "x86_64"):
+        name = "prefetch-windows-x86_64.exe"
+    elif system == "linux" and machine in ("amd64", "x86_64"):
+        name = "prefetch-linux-x86_64"
+    else:
+        return None
+    candidate = ROOT / _PREFETCH_BIN_DIR / name
+    return candidate if candidate.is_file() else None
+
+
+def prefetch_wheels(items: list[tuple[str, str, str]], wheels_dir: Path, log_path: Path) -> bool:
+    """Get every resolved file onto disk, verified. Blood first, Python fills gaps."""
+    binary = _blood_prefetch_binary()
+    if binary is not None:
+        manifest = wheels_dir / "prefetch-manifest.tsv"
+        manifest.write_text(
+            "".join(f"{name}\t{url}\t{sha}\n" for name, url, sha in items),
+            encoding="utf-8",
+        )
+        print(f"Downloading {len(items)} package file(s) with the Blood prefetch "
+              f"helper ({_prefetch_jobs()} at a time) …", flush=True)
+        rc = run_logged([str(binary), str(manifest), str(wheels_dir), str(_prefetch_jobs())], log_path)
+        if rc == 0 and all(_prefetch_file_ok(item, wheels_dir) for item in items):
+            return True
+        print("The Blood prefetch helper did not finish the job; "
+              "downloading what is missing the Python way.", flush=True)
+    return download_prefetch(items, wheels_dir)
+
+
 def install_requirements(log_path: Path) -> list[str]:
     """Install every requirement. Returns the specs that would not install.
 
@@ -162,6 +329,19 @@ def install_requirements(log_path: Path) -> list[str]:
         return ["requirements.txt"]
 
     print("\n== Installing Python packages (this is the slow part, once only) ==", flush=True)
+    items = resolve_prefetch_items(log_path)
+    if items:
+        with tempfile.TemporaryDirectory(prefix="ultron-wheels-") as tmp:
+            wheels_dir = Path(tmp)
+            if prefetch_wheels(items, wheels_dir, log_path):
+                print("Installing from the prefetched files …", flush=True)
+                if run_logged(_pip("--find-links", str(wheels_dir), "-r", str(requirements)), log_path) == 0:
+                    return []
+                print("Installing from prefetched files failed; "
+                      "retrying the normal way.", flush=True)
+            else:
+                print("Prefetch incomplete; installing the normal way "
+                      "(whatever arrived is already in pip's cache).", flush=True)
     if run_logged(_pip("-r", str(requirements)), log_path) == 0:
         return []
 

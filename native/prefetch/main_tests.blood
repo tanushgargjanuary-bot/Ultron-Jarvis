@@ -1,0 +1,21 @@
+/// Manifest parsing and job clamping — the parts that need no network.
+namespace prefetch
+
+test "a manifest line becomes one item" {
+    let items: Vec<Item> = parse_items("numpy.whl\thttps://example.invalid/numpy.whl\tabc123\n") catch { std.NotFound { .. } => [] }
+    assert items.len() == 1
+    assert items[0].file == "numpy.whl"
+    assert items[0].url == "https://example.invalid/numpy.whl"
+}
+
+test "blank lines are ignored" {
+    let items: Vec<Item> = parse_items("\n\na.whl\tu1\th1\n\nb.whl\tu2\th2\n") catch { std.NotFound { .. } => [] }
+    assert items.len() == 2
+    assert items[1].file == "b.whl"
+}
+
+test "jobs clamp to the supported band" {
+    assert clamp_jobs(0) == 1
+    assert clamp_jobs(4) == 4
+    assert clamp_jobs(99) == 8
+}
