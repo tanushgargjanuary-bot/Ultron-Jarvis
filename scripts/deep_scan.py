@@ -505,8 +505,8 @@ def render_markdown(report: Report) -> str:
         lines = finding.detail.split(" is ")[1].split(" ")[0]
         out.append(f"| `{Path(finding.path).name}:{finding.line}` | {lines} | |")
     out += ["", "See `verification/deep-scan.json` for every finding with its line "
-            "number. The tests in `tests/test_deep_scan.py` hold the counts as a "
-            "ceiling, so this report cannot get worse without a red build.", ""]
+            "number. The tests in `tests/test_suite_assistant.py` hold the counts "
+            "as a ceiling, so this report cannot get worse without a red build.", ""]
     return "\n".join(out)
 
 

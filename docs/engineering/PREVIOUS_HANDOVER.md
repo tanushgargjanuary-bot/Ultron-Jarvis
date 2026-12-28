@@ -1,6 +1,6 @@
 # Historical handover snapshot
 
-> **Superseded.** This file contains older branch, test, and CI status. For current facts, start with [`../ULTIMATE_Context.md`](../ULTIMATE_Context.md). The detail below is preserved as history, not live status.
+> **Superseded.** This file contains older branch, test, and CI status. For current facts, start with [`docs/specifications/SYSTEM_OVERVIEW.md`](../specifications/SYSTEM_OVERVIEW.md). (The former `OwnerFiles/ULTIMATE_Context.md` handoff lives on the owner's machine, outside this repository.) The detail below is preserved as history, not live status.
 
 You have been handed a working voice assistant and a long record of how it got here. This
 page is the short version: what stands today, what is open, where the traps are, and the

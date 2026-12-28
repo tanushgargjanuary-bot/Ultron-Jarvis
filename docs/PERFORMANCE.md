@@ -5,6 +5,10 @@ could be faster. This document is the answer in numbers. Every figure below was
 measured on this machine with a script that ships in the repository, so anyone can
 disagree with it by running it.
 
+> **Historical measurement.** These figures were measured in November 2026; the turn
+> profiler they used has since been removed, so they stand as a dated record of that
+> tree, not as current numbers. The budget tests enforce today's limits.
+
 ## 1. The Python half of one exchange: 0.165 ms
 
 `python the removed turn profiler`, median of 100 runs per stage:

@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### ULTRON workers integration and documentation coherence pass, 2026-12-27
+
+**What changed.** The deterministic `ultron_workers` package (ring transport, computer-use tiers, local-model discovery, context budgeting, health checks, retry shapes, symbolic inference with the need policy), the metacog calibration bridge, paste-any-key provider detection and the math bug hunter are integrated with their test suites (36 files against 1.2.38). In the same pass the documents were made to match the tree: `docs/INDEX.md` now lists every guide (CHANGELOG, CONTRIBUTING, SECURITY and eleven more were missing); the broken links in `docs/specifications/SYSTEM_OVERVIEW.md` and `docs/engineering/PREVIOUS_HANDOVER.md` are repaired; the 82 machine-local links in `docs/ULTRON_INTEGRATION_CANDIDATES.md` are repository-relative now (two targets that no longer exist are plain text); `docs/DEEP-SCAN.md` is regenerated for the current tree; the two historical prompt files moved to `docs/engineering/prompts/` with root pointers kept; stale banners in `docs/CAPABILITY_AWARENESS.md` and `docs/PERFORMANCE.md` now say what is true; and the 1.2.37/1.2.38 note points at the record that exists. One sentence in the `scripts/deep_scan.py` report template named a test file that was consolidated away years of builds ago; it names `tests/test_suite_assistant.py` now. No other code was touched.
+
+**Why.** The owner asked for the repository coherent, clean and structured, with the code left alone as far as possible. Delivered through the Hub's bundle workflow as a draft PR; the merge click is the owner's.
+
+**Checked.** `scripts/fast_verify.py` 12/12; the document tests (`test_doc_references`, `test_readme`, `test_capability_guide`, `test_glossary`) and `test_suite_assistant` pass (164 tests); module-map organisation holds; the proof gate exits 0; a link audit finds zero broken relative links; the full-suite failure set under the lean CI dependency replica is unchanged from before this pass (sandbox-only system-library errors, identical on the untouched tree). Hosted Linux/Windows CI on the draft PR is the arbiter for the rest.
+
+**Boundary.** Historical records — dated run results, `log.txt`, session logs — are preserved as history, not rewritten to look current. `rust / test` in CI is flaky on unchanged Rust code (both pass and fail seen on this lineage), and CodeFactor's style notices remain a separate judgement under rules stricter than this project's own gate.
+
 ### Headless-safe audio import, 2026-12-04
 
 **What changed.** Removed the module-level `sounddevice` import from `main.py`. PortAudio now loads only inside the microphone and speaker stream operations. A subprocess regression test blocks all `sounddevice` imports and verifies that `import main` succeeds without audio hardware.
@@ -111,7 +121,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 **To get it back.** Revert this change.
 
-Builds 1.2.37 and 1.2.38 (`packaging/version.txt` says 1.2.38) have no section in this file. What changed in them is recorded in `docs/engineering/SESSION_LOG.md` (entries 1.2.37 and 1.2.38) and in `log.txt`.
+Builds 1.2.37 and 1.2.38 (`packaging/version.txt` says 1.2.38) have no release section of their own in this file: their work is recorded in the dated Unreleased entries above and headline-by-headline in `log.txt`.
 
 ### Notes added where the freeze watch code had none, 2026-11-29
 
