@@ -1,16 +1,20 @@
 """tests/test_live_probe.py — the Live key diagnostic, against a local server.
 
-The probe exists to turn "1007 — API key not valid" from a guess into three
-measured answers: does REST accept this key, does a raw Live handshake accept
-it, and does the API version matter. These tests stand up a local WebSocket
-server that plays Google both ways (accept on one version, close 1007 on the
-other) and a mocked REST transport, so every branch of the report — including
-"the key itself must never appear in a log line" — is checked offline.
+The probe exists to turn "1007 — API key not valid" from a guess into measured
+answers: does REST accept this key (on each API version), does the listing
+offer any Live model, does a plain text call work, does a raw Live handshake
+succeed (header vs the diagnostic query presentation), and does the model or
+version matter. These tests stand up a local WebSocket server that plays
+Google both ways and mocked REST transports, so every branch of the report —
+including "the key itself must never appear in a log line" — is checked offline.
 """
 
+import importlib.util
+import json
 import os
 import pathlib
 import unittest
+from unittest import mock
 
 import httpx
 import websockets
@@ -19,6 +23,7 @@ from core import live_probe
 
 FAKE_KEY = "AQ.A" + "b" * 45 + "wxyz"          # 53 chars, AQ.-shaped, not real
 MODEL = "models/gemini-3.1-flash-live-preview"
+OTHER_LIVE = "models/gemini-other-live-preview"
 
 
 class PreviewAndScrubTests(unittest.TestCase):
@@ -72,11 +77,66 @@ class PreviewAndScrubTests(unittest.TestCase):
                 os.environ["ULTRON_LIVE_PROBE"] = old
 
 
+class SummariseResultsTests(unittest.TestCase):
+    """The Stage-3 decision tree, as pure branch tests."""
+
+    def test_rest_refused_everywhere(self):
+        summary = {"rest": {"v1beta": {"ok": False, "live": []},
+                            "v1alpha": {"ok": False, "live": []}},
+                   "generate": False,
+                   "live": {("v1beta", MODEL, "header"): False}}
+        reading = live_probe.summarise_results(summary)
+        self.assertIn("REST refused this key too", reading)
+
+    def test_rest_ok_but_no_live_models_listed(self):
+        summary = {"rest": {"v1beta": {"ok": True, "live": []},
+                            "v1alpha": {"ok": True, "live": []}},
+                   "generate": True, "live": {}}
+        reading = live_probe.summarise_results(summary)
+        self.assertIn("no Live model is listed", reading)
+
+    def test_rest_ok_live_listed_but_all_handshakes_refused(self):
+        summary = {"rest": {"v1beta": {"ok": True, "live": [OTHER_LIVE]},
+                            "v1alpha": {"ok": True, "live": [OTHER_LIVE]}},
+                   "generate": True,
+                   "live": {("v1beta", MODEL, "header"): False,
+                            ("v1beta", OTHER_LIVE, "header"): False}}
+        reading = live_probe.summarise_results(summary)
+        self.assertIn("Live-specific refusal", reading)
+        self.assertIn("plain text call with this key works", reading)
+
+    def test_minimal_handshake_works(self):
+        summary = {"rest": {"v1beta": {"ok": True, "live": [OTHER_LIVE]}},
+                   "generate": True,
+                   "live": {("v1beta", MODEL, "header"): True}}
+        reading = live_probe.summarise_results(summary)
+        self.assertIn("minimal Live handshake worked", reading)
+
+    def test_only_query_presentation_works(self):
+        summary = {"rest": {"v1beta": {"ok": True, "live": [OTHER_LIVE]}},
+                   "generate": True,
+                   "live": {("v1beta", MODEL, "header"): False,
+                            ("v1beta", MODEL, "query"): True}}
+        reading = live_probe.summarise_results(summary)
+        self.assertIn("only with the key in the URL", reading)
+
+    def test_env_report_never_shows_values(self):
+        with mock.patch.dict(os.environ, {"GEMINI_API_KEY": FAKE_KEY,
+                                          "HTTPS_PROXY": "http://proxy.invalid:8080"}):
+            report = live_probe.env_report()
+        self.assertIn("env-key=present", report)
+        self.assertIn("proxy=present", report)
+        self.assertNotIn(FAKE_KEY, report)
+        self.assertNotIn("proxy.invalid", report)
+        self.assertIn("google-genai=", report)
+
+
 class FakeLiveServer:
-    """Plays Google: v1beta closes 1007 (reason may echo the key), v1alpha accepts."""
+    """Plays Google: v1beta closes 1007 (reason may echo the key), v1alpha
+    accepts, and a setup naming the OTHER_LIVE model always accepts."""
 
     def __init__(self, echo_key_in_close: bool = False):
-        self.seen = []          # (path, x-goog-api-key header) per connection
+        self.seen = []          # (path, x-goog-api-key header, setup model)
         self.echo_key_in_close = echo_key_in_close
         self._server = None
         self.base_uri = ""
@@ -84,12 +144,20 @@ class FakeLiveServer:
     async def __aenter__(self):
         async def handler(ws):
             path = ws.request.path
-            self.seen.append((path, ws.request.headers.get("x-goog-api-key", "")))
-            await ws.recv()                       # the setup message
-            if ".v1beta." in path:
+            header = ws.request.headers.get("x-goog-api-key", "")
+            raw = await ws.recv()                       # the setup message
+            try:
+                model = json.loads(raw)["setup"]["model"]
+            except Exception:                           # noqa: BLE001
+                model = ""
+            self.seen.append((path, header, model))
+            if "other-live" in model:
+                await ws.send('{"setupComplete": {}}')
+                await ws.close(code=1000)
+            elif ".v1beta." in path:
                 reason = "API key not valid. Please pass a valid API key."
                 if self.echo_key_in_close:
-                    reason += f" (got {ws.request.headers.get('x-goog-api-key', '')})"
+                    reason += f" (got {header})"
                 await ws.close(code=1007, reason=reason)
             else:
                 await ws.send('{"setupComplete": {}}')
@@ -105,13 +173,28 @@ class FakeLiveServer:
         await self._server.wait_closed()
 
 
-def _rest_transport(status: int, message: str = "") -> httpx.MockTransport:
+def _rest_transport(status: int = 200, message: str = "",
+                    models: list | None = None) -> httpx.MockTransport:
+    """REST fake: accepts the key by header or by the diagnostic query leg."""
     def handler(request: httpx.Request) -> httpx.Response:
-        assert request.headers.get("x-goog-api-key") == FAKE_KEY
-        if status == 200:
-            return httpx.Response(200, json={"models": []})
-        return httpx.Response(status, json={"error": {"message": message}})
+        by_header = request.headers.get("x-goog-api-key") == FAKE_KEY
+        by_query = request.url.params.get("key") == FAKE_KEY
+        assert by_header or by_query, "probe must present the fake key somehow"
+        if status != 200:
+            return httpx.Response(status, json={"error": {"message": message}})
+        if request.url.path.endswith(":generateContent"):
+            return httpx.Response(200, json={"candidates": []})
+        return httpx.Response(200, json={"models": models or []})
     return httpx.MockTransport(handler)
+
+
+def _models_with_other_live() -> list:
+    return [
+        {"name": "models/gemini-text-plain",
+         "supportedGenerationMethods": ["generateContent"]},
+        {"name": OTHER_LIVE,
+         "supportedGenerationMethods": ["bidiGenerateContent", "generateContent"]},
+    ]
 
 
 class ProbeLiveTests(unittest.IsolatedAsyncioTestCase):
@@ -121,7 +204,7 @@ class ProbeLiveTests(unittest.IsolatedAsyncioTestCase):
                 FAKE_KEY, "v1alpha", MODEL, base_uri=server.base_uri, recv_timeout=5)
         self.assertTrue(ok)
         self.assertIn("setupComplete", line)
-        path, header = server.seen[0]
+        path, header, _model = server.seen[0]
         self.assertEqual(header, FAKE_KEY)               # header, not query...
         self.assertNotIn("key=", path)                   # ...never in the URL
 
@@ -132,6 +215,18 @@ class ProbeLiveTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(ok)
         self.assertIn("1007", line)
         self.assertIn("API key not valid", line)
+
+    async def test_query_presentation_reaches_server_without_header(self):
+        async with FakeLiveServer() as server:
+            ok, line = await live_probe.probe_live(
+                FAKE_KEY, "v1alpha", MODEL, base_uri=server.base_uri, recv_timeout=5,
+                presentation="query")
+        self.assertTrue(ok)
+        path, header, _model = server.seen[0]
+        self.assertEqual(header, "")
+        self.assertIn(f"key={FAKE_KEY}", path)           # diagnostic leg only
+        self.assertNotIn(FAKE_KEY, line)                 # but never in the report
+        self.assertIn("?key= diagnostic", line)
 
     async def test_server_echoed_key_is_scrubbed_from_report(self):
         async with FakeLiveServer(echo_key_in_close=True) as server:
@@ -150,7 +245,7 @@ class ProbeLiveTests(unittest.IsolatedAsyncioTestCase):
 
 class ProbeRestTests(unittest.IsolatedAsyncioTestCase):
     async def test_rest_accepts_key(self):
-        ok, line = await live_probe.probe_rest(FAKE_KEY, transport=_rest_transport(200))
+        ok, line = await live_probe.probe_rest(FAKE_KEY, transport=_rest_transport())
         self.assertTrue(ok)
         self.assertIn("HTTP 200", line)
 
@@ -162,38 +257,173 @@ class ProbeRestTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("API key not valid", line)
 
 
+class ProbeModelsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_pagination_and_live_detection(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            assert request.headers.get("x-goog-api-key") == FAKE_KEY
+            if request.url.params.get("pageToken") == "page2":
+                return httpx.Response(200, json={
+                    "models": [{"name": OTHER_LIVE,
+                                "supportedGenerationMethods": ["bidiGenerateContent"]}]})
+            return httpx.Response(200, json={
+                "models": [{"name": "models/gemini-text-plain",
+                            "supportedGenerationMethods": ["generateContent"]}],
+                "nextPageToken": "page2"})
+
+        ok, line, live, total, first_text = await live_probe.probe_models(
+            FAKE_KEY, "v1beta", transport=httpx.MockTransport(handler))
+        self.assertTrue(ok)
+        self.assertEqual(total, 2)
+        self.assertEqual(live, [OTHER_LIVE])
+        self.assertEqual(first_text, "models/gemini-text-plain")
+        self.assertIn("2 models, 1 Live-capable", line)
+
+    async def test_error_reason_is_reported_sanitized(self):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(403, json={"error": {
+                "message": "Permission denied",
+                "details": [{"reason": "API_KEY_EXPIRED"}]}})
+
+        ok, line, live, _total, _text = await live_probe.probe_models(
+            FAKE_KEY, "v1alpha", transport=httpx.MockTransport(handler))
+        self.assertFalse(ok)
+        self.assertIn("HTTP 403", line)
+        self.assertIn("API_KEY_EXPIRED", line)
+        self.assertEqual(live, [])
+
+    async def test_query_presentation_sends_no_header(self):
+        seen_headers = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen_headers.append(request.headers.get("x-goog-api-key", ""))
+            assert request.url.params.get("key") == FAKE_KEY
+            return httpx.Response(200, json={"models": []})
+
+        ok, line, _live, _total, _text = await live_probe.probe_models(
+            FAKE_KEY, "v1beta", transport=httpx.MockTransport(handler),
+            presentation="query")
+        self.assertTrue(ok)
+        self.assertEqual(seen_headers, [""])
+        self.assertIn("[?key= diagnostic]", line)
+        self.assertNotIn(FAKE_KEY, line)
+
+
+class ProbeGenerateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_generate_control_works(self):
+        ok, line = await live_probe.probe_generate(
+            FAKE_KEY, "v1beta", "models/gemini-text-plain",
+            transport=_rest_transport())
+        self.assertTrue(ok)
+        self.assertIn("plain text call works", line)
+
+    async def test_generate_control_refused(self):
+        ok, line = await live_probe.probe_generate(
+            FAKE_KEY, "v1beta", "models/gemini-text-plain",
+            transport=_rest_transport(400, "API key not valid."))
+        self.assertFalse(ok)
+        self.assertIn("HTTP 400", line)
+
+
 class RunProbeTests(unittest.IsolatedAsyncioTestCase):
-    async def test_full_report_reads_version_specific(self):
+    async def test_full_report_minimal_handshake_works_on_v1alpha(self):
         async with FakeLiveServer() as server:
-            lines = await live_probe.run_probe(
+            lines, summary = await live_probe.run_probe_detailed(
                 FAKE_KEY, MODEL, session_version="v1beta",
-                transport=_rest_transport(200), live_base_uri=server.base_uri)
+                transport=_rest_transport(), live_base_uri=server.base_uri,
+                log_path=None)
         joined = "\n".join(lines)
         self.assertIn(live_probe.preview(FAKE_KEY), lines[0])
         self.assertIn("REST /v1beta/models → HTTP 200", joined)
-        self.assertIn("Live v1beta handshake → closed 1007", joined)
-        self.assertIn("Live v1alpha handshake → setupComplete", joined)
-        self.assertIn("version-specific", joined)
+        self.assertIn("REST /v1alpha/models → HTTP 200", joined)
+        self.assertIn("Live v1beta handshake", joined)
+        self.assertIn("setupComplete", joined)
+        self.assertIn("minimal Live handshake worked", joined)
         self.assertNotIn(FAKE_KEY, joined)               # key-safe end to end
-        self.assertEqual(len(server.seen), 2)            # both versions probed
+        self.assertTrue(live_probe._live_ok(summary))
+        header_legs = [s for s in server.seen if s[1] == FAKE_KEY]
+        query_legs = [s for s in server.seen if s[1] == ""]
+        self.assertEqual(len(header_legs), 2)            # both versions, header
+        self.assertEqual(len(query_legs), 1)             # session version, query
+
+    async def test_second_listed_model_is_tried_and_can_succeed(self):
+        async with FakeLiveServer() as server:
+            lines, summary = await live_probe.run_probe_detailed(
+                FAKE_KEY, MODEL, session_version="v1beta",
+                transport=_rest_transport(models=_models_with_other_live()),
+                live_base_uri=server.base_uri, log_path=None)
+        joined = "\n".join(lines)
+        self.assertIn("generateContent control", joined)
+        self.assertTrue(live_probe._live_ok(summary))
+        tried = [model for _path, _header, model in server.seen]
+        self.assertIn(OTHER_LIVE, tried)
+
+    async def test_report_persists_to_the_diag_log(self):
+        log_path = pathlib.Path(__file__).resolve().parent / "_diag_test.log"
+        try:
+            async with FakeLiveServer() as server:
+                lines, _summary = await live_probe.run_probe_detailed(
+                    FAKE_KEY, MODEL, session_version="v1beta",
+                    transport=_rest_transport(),
+                    live_base_uri=server.base_uri, log_path=log_path)
+            text = log_path.read_text(encoding="utf-8")
+            self.assertIn("DIAG:", text)
+            self.assertNotIn(FAKE_KEY, text)
+            self.assertEqual(text.count("DIAG:"), len(lines))
+        finally:
+            log_path.unlink(missing_ok=True)
 
     async def test_no_key_saved_reports_so(self):
-        lines = await live_probe.run_probe("", MODEL)
-        self.assertEqual(len(lines), 2)
-        self.assertIn("nothing to check", lines[1])
+        lines, summary = await live_probe.run_probe_detailed("", MODEL, log_path=None)
+        self.assertEqual(len(lines), 3)
+        self.assertIn("nothing to check", lines[2])
+        self.assertFalse(live_probe._live_ok(summary))
+
+
+class DiagnoseScriptTests(unittest.TestCase):
+    """scripts/diagnose_live_key.py: importable without side effects, exit-code
+    logic pure. Key input itself is getpass in main() — never argv."""
+
+    def _load_script(self):
+        path = (pathlib.Path(__file__).resolve().parent.parent
+                / "scripts" / "diagnose_live_key.py")
+        spec = importlib.util.spec_from_file_location("diagnose_live_key", path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
+
+    def test_exit_code_only_zero_on_live_success(self):
+        module = self._load_script()
+        good = {"live": {("v1beta", MODEL, "header"): True}}
+        bad = {"live": {("v1beta", MODEL, "header"): False}}
+        self.assertEqual(module.exit_code_for(good), 0)
+        self.assertEqual(module.exit_code_for(bad), 1)
+        self.assertEqual(module.exit_code_for({"live": {}}), 1)
 
 
 class MainWiringTests(unittest.TestCase):
-    """main.py imports Qt, so its wiring is verified as source, like the
-    header scan in test_gemini_api_version.py."""
+    """main.py/ui.py import Qt or run the app, so their wiring is verified as
+    source, like the header scan in test_gemini_api_version.py."""
+
+    def _src(self, name):
+        return (pathlib.Path(__file__).resolve().parent.parent / name) \
+            .read_text(encoding="utf-8")
 
     def test_probe_helper_defined_and_called_once_at_key_branch(self):
-        src = pathlib.Path(__file__).resolve().parent.parent.joinpath("main.py") \
-            .read_text(encoding="utf-8")
+        src = self._src("main.py")
         self.assertEqual(src.count("def _maybe_probe_live_key("), 1)
         self.assertEqual(src.count("_maybe_probe_live_key(\n"), 1)
         branch = src.index('close_codes.kind(err_str) == "key"')
         self.assertLess(branch, src.index("_maybe_probe_live_key(", branch))
+
+    def test_connect_sites_log_length_never_key(self):
+        self.assertIn("keylen=", self._src("main.py"))
+        self.assertIn("keylen=", self._src("core/gemini.py"))
+
+    def test_setup_has_a_diagnostics_button(self):
+        src = self._src("ui.py")
+        self.assertIn("RUN LIVE DIAGNOSTICS", src)
+        self.assertIn("def _run_diagnostics", src)
+        self.assertIn("run_probe_detailed", src)
 
 
 if __name__ == "__main__":

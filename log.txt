@@ -1,3 +1,4 @@
+=== 2026-12-29 · MARK LVI · the Live key check now lists models on both versions, tries a second model, compares header vs URL presentation, and can be run on demand from setup ===
 === 2026-12-29 · MARK LVI · clearing the Gemini key box in setup now really clears it, so provider-only mode can engage ===
 === 2026-12-29 · MARK LVI · when Google refuses the Live key, the app now asks Google itself and writes the answers in the log ===
 === 2026-11-29 · build 1.2.38 · notes where the freeze watch code had none ===

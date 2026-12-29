@@ -1,5 +1,53 @@
 # Session Log (Trimmed)
 
+## 2026-12-29 — Live key diagnostics v2: Stage 0/1 of the AQ. key investigation
+
+**Problem.** The owner's real 53-char `AQ.` key is persistently refused by
+Gemini Live (1007 "API key not valid") even after the explicit
+`x-goog-api-key` header (#138), and the first probe's output for that key was
+never retrieved (it ran behind the setup overlay and the owner screenshotted
+the panel instead). An external-AI-produced stage-gated plan was handed over
+for execution; its Stage 2 gate (sanitized real-key output) cannot be passed
+from the sandbox, so this round builds everything that makes that output
+familiar and retrievable, and nothing speculative beyond it.
+
+**Done.** `core/live_probe.py` grows up: paginated model listings on **both**
+`v1beta` and `v1alpha` (status, totals, `bidiGenerateContent` models named,
+Google `error.details[0].reason` surfaced sanitized); a minimal
+`generateContent` control call; Live handshakes for the app model **and** one
+other listed Live model per version; a diagnostic-only `?key=` presentation
+leg (never production, URLs never logged); an env line (Python and
+`google-genai` versions, proxy/env-key *presence* only); the Stage-3 decision
+tree as `summarise_results` (REST-refused / no-Live-listed / Live-specific /
+minimal-works / query-only branches); every DIAG block persisted to
+`logs/live_diag.log`. New `scripts/diagnose_live_key.py` (hidden `getpass`
+input, exit 0 only on `setupComplete`, exact PowerShell steps in its
+docstring). Setup gains a **RUN LIVE DIAGNOSTICS** button that probes the box
+key on demand in a thread and emits lines by signal (no widget touches from
+the worker). Both Live connect sites log model/version/key-length only.
+HTTP libraries' loggers pinned to WARNING during probes so headers can never
+reach a shared log. No prefix/length validation added anywhere; transport
+unchanged.
+
+**Evidence.** `tests/test_live_probe.py` now 33 tests (pagination, live-model
+detection, error reasons, query leg reaches server with no header and never
+prints the key, second-model tried, log persistence, all five reading
+branches, env-report values never shown, script exit codes, source-scan
+wiring) — pass locally with `test_config_safety`, `test_gemini_api_version`,
+`test_gemini_resilience`, `test_api_key_detect`, `test_bootstrap` (156 OK
+batch) and `TheCeilings` back to baseline (`swallowed-exception` and
+`complex-function` refactored away by splitting functions and noting via
+`core/failures.py`, ceilings untouched). Fast verify and lint ratchet run
+before commit; results in the PR. NOT proven: anything about Google's real
+verdict on the owner's `AQ.` key — that is Stage 2, on his machine, via the
+button or the script. Qt-touching code (button) is covered by source-scan
+tests locally and by the real Qt suites in CI.
+
+**Next.** Owner merges, opens setup, pastes the real key, taps RUN LIVE
+DIAGNOSTICS, sends back the DIAG block. Then exactly one Stage-3 branch
+applies and the fix (pin, fallback, or setup-payload bisect) follows from
+evidence instead of theory.
+
 ## 2026-12-29 — clearing the Gemini key in setup actually clears it
 
 **Problem.** The owner's saved Gemini key was refused on Live (1007). He cleared

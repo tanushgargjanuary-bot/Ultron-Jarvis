@@ -917,6 +917,7 @@ class SetupOverlay(QWidget):
     """
 
     done = pyqtSignal(dict)          # {"os": str, "gemini_api_key": str, "providers": [...]}
+    diag_done = pyqtSignal(list)     # DIAG lines from the diagnostics worker thread
 
     _OW, _OH = 660, 660
 
@@ -1011,7 +1012,31 @@ class SetupOverlay(QWidget):
         self._key_input.textChanged.connect(self._update_key_previews)
         layout.addWidget(self._key_input)
         self._key_preview = _lbl("", 8, color=C.TEXT_DIM, align=Qt.AlignmentFlag.AlignLeft)
-        layout.addWidget(self._key_preview)
+        self._diag_btn = QPushButton("RUN LIVE DIAGNOSTICS")
+        self._diag_btn.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        self._diag_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._diag_btn.setToolTip(
+            "Ask Google about the key in the box above: does REST accept it, "
+            "is any Live model offered, does the Live handshake succeed? "
+            "Answers go to the Activity Log and logs/live_diag.log. "
+            "The key itself is never shown or saved by this check.")
+        self._diag_btn.setStyleSheet(f"""
+            QPushButton {{
+                background: transparent; color: {C.TEXT_DIM};
+                border: 1px solid {C.BORDER}; border-radius: 3px;
+                padding: 3px 8px;
+            }}
+            QPushButton:hover {{
+                background: {C.PRI_GHO}; color: {C.TEXT};
+            }}
+        """)
+        self._diag_btn.clicked.connect(self._run_diagnostics)
+        self.diag_done.connect(self._on_diag_done)
+        _key_row = QHBoxLayout()
+        _key_row.addWidget(self._key_preview)
+        _key_row.addStretch()
+        _key_row.addWidget(self._diag_btn)
+        layout.addLayout(_key_row)
 
         layout.addWidget(_sep())
         # ── 2. any other provider ────────────────────────────────────────────
@@ -1493,6 +1518,63 @@ class SetupOverlay(QWidget):
         if self._key_bad or self._key_banner.isVisible():
             self._key_banner.setVisible(False)
             self._mark_key_bad(False)
+
+    def _run_diagnostics(self):
+        """Ask Google about the key currently in the box, in the background.
+
+        Uses the box text as-is — the check must measure what the owner pasted,
+        and it must never save it: submitting the panel afterwards does that.
+        """
+        key = self._key_input.text().strip()
+        if not key:
+            self._error.setText(
+                "Paste a key in the GEMINI LIVE box first, then run diagnostics.")
+            return
+        self._diag_btn.setEnabled(False)
+        self._error.setText("Asking Google… (a few seconds)")
+        threading.Thread(target=self._diag_worker, args=(key,), daemon=True).start()
+
+    def _diag_worker(self, key):
+        """Background thread: run the probe and emit its lines. Touches no Qt widgets."""
+        try:
+            import asyncio
+            from core import live_probe
+            try:
+                from core import gemini as _gemini
+                model = _gemini.live_model()
+            except Exception:                                         # noqa: BLE001
+                model = live_probe.PREVIEW_LIVE_MODEL
+            lines, _summary = asyncio.run(
+                live_probe.run_probe_detailed(key, model))
+        except Exception as error:                                    # noqa: BLE001
+            lines = [f"DIAG: diagnostics failed ({type(error).__name__}) "
+                     "— app unaffected."]
+        try:
+            self.diag_done.emit(lines)
+        except Exception as error:                                    # noqa: BLE001
+            from core import failures
+            failures.note("ui._diag_worker", error)
+
+    def _on_diag_done(self, lines):
+        """Diagnostics finished (queued from the worker): re-enable the button
+        and put every line in the Activity Log — it is behind this overlay
+        until the panel closes, so say here that it is there."""
+        try:
+            self._diag_btn.setEnabled(True)
+        except Exception as error:                                    # noqa: BLE001
+            from core import failures
+            failures.note("ui._on_diag_done", error)
+        log = getattr(self.window(), "_log", None)
+        if log is not None:
+            for line in lines:
+                try:
+                    log.append_log(line)
+                except Exception as error:                            # noqa: BLE001
+                    from core import failures
+                    failures.note("ui._on_diag_done", error)
+        self._error.setText(
+            "Diagnostics done — full DIAG lines are in the Activity Log "
+            "(close this panel with ✕ to read them) and in logs/live_diag.log.")
 
     def _mark_key_bad(self, bad: bool):
         """One border, set or cleared — not a new stylesheet on every click.
