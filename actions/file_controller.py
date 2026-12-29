@@ -304,6 +304,52 @@ def _is_safe_path(target: Path) -> bool:
     except Exception:
         return False
 
+def _still_inside(target: Path) -> bool:
+    """Final-operation confinement re-check (issue #157).
+
+    `_is_safe_path` resolves the path when it is checked; the actual
+    mutation happens later — after `mkdir(parents=True)`, undo
+    snapshots and other work — when a swapped symlink component could
+    already have redirected the destination outside the allowed
+    roots. Re-resolving here, at the last moment before the OS
+    operation, closes that check-to-use window down to the operation
+    itself. Writes additionally avoid following a swapped final
+    symlink via `_write_text_no_follow` where the platform offers
+    O_NOFOLLOW. Residual risk, stated plainly: a parent-directory
+    swap in the microseconds between this check and the open is not
+    fully excluded on any platform, and not at all on Windows (no
+    O_NOFOLLOW); the window is narrowed from the whole handler to a
+    single syscall boundary.
+    """
+    try:
+        return _is_safe_path(target)
+    except Exception:                                      # noqa: BLE001
+        return False
+
+
+def _identity_stamp(target: Path) -> tuple[int, int] | None:
+    """(device, inode) of the directory entry itself, links not followed."""
+    try:
+        info = target.lstat()
+        return (info.st_dev, info.st_ino)
+    except OSError:
+        return None
+
+
+def _write_text_no_follow(target: Path, content: str, append: bool = False) -> None:
+    """Write *content* without following a final-component symlink.
+
+    O_NOFOLLOW is POSIX; where it is absent (Windows) this degrades to
+    a plain open and relies on `_still_inside` immediately before it.
+    """
+    flags = os.O_WRONLY | os.O_CREAT
+    flags |= os.O_APPEND if append else os.O_TRUNC
+    flags |= getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(target, flags, 0o666)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write(content)
+
+
 def _get_desktop() -> Path:
     if _OS == "Linux":
         xdg = os.environ.get("XDG_DESKTOP_DIR", "")
@@ -465,8 +511,12 @@ def create_file(path: str, name: str = "", content: str = "") -> str:
         if not _is_safe_path(target):
             return _denial_message(target)
         target.parent.mkdir(parents=True, exist_ok=True)
+        if not _still_inside(target):
+            return (f"Refused: {target.name} no longer resolves inside the allowed "
+                    "folders (it changed while the write was prepared); "
+                    "nothing was written.")
         undoable, previous = snapshot_file(target, max_bytes=_UNDO_CONTENT_LIMIT)
-        target.write_text(content, encoding="utf-8")
+        _write_text_no_follow(target, content)
         if undoable:
             push_file_write_undo(f"created {target.name}", target, previous, verify_unchanged=False)
             return f"File created: {target.name}"
@@ -488,6 +538,9 @@ def create_folder(path: str, name: str = "") -> str:
             return _denial_message(target)
         already = target.exists()
         target.mkdir(parents=True, exist_ok=True)
+        if not _still_inside(target):
+            return (f"Refused: {target.name} no longer resolves inside the allowed "
+                    "folders; check where it was created before retrying.")
         # Only offer to undo a folder we actually made. "mkdir -p" on something
         # that was already there is not a change, and undoing it would delete a
         # directory the user has had for years.
@@ -519,6 +572,10 @@ def delete_file(path: str, name: str = "") -> str:
             return f"Protected directory, cannot delete: {target.name}"
 
         original = target.resolve()
+        stamp = _identity_stamp(target)
+        if not _still_inside(target) or _identity_stamp(target) != stamp:
+            return (f"Refused: {target.name} changed after the safety check; "
+                    "nothing was deleted.")
         result   = _safe_trash(target)
         if result.startswith("Moved to Trash"):
             push_undo(f"deleted {original.name}",
@@ -561,6 +618,10 @@ def move_file(path: str, name: str = "", destination: str = "") -> str:
                     f"moved. Rename or remove one of them first.")
 
         dst.parent.mkdir(parents=True, exist_ok=True)
+        if not _still_inside(src) or not _still_inside(dst):
+            return ("Refused: the source or destination changed after the safety "
+                    "check and no longer resolves inside the allowed folders; "
+                    "nothing was moved.")
         origin = src.resolve()
         shutil.move(str(src), str(dst))
         push_undo(f"moved {origin.name} to {dst.parent.name}/",
@@ -601,6 +662,10 @@ def copy_file(path: str, name: str = "", destination: str = "") -> str:
                     f"copied. Rename or remove one of them first.")
 
         dst.parent.mkdir(parents=True, exist_ok=True)
+        if not _still_inside(src) or not _still_inside(dst):
+            return ("Refused: the source or destination changed after the safety "
+                    "check and no longer resolves inside the allowed folders; "
+                    "nothing was copied.")
 
         if src.is_dir():
             shutil.copytree(str(src), str(dst))
@@ -641,6 +706,9 @@ def rename_file(path: str, name: str = "", new_name: str = "") -> str:
         if new_path.exists():
             return f"A file named '{new_name}' already exists here."
 
+        if not _still_inside(target) or not _still_inside(new_path):
+            return ("Refused: the path changed after the safety check; "
+                    "nothing was renamed.")
         old_path = target.resolve()
         target.rename(new_path)
         push_undo(f"renamed {old_path.name} to {new_name}",
@@ -665,6 +733,8 @@ def read_file(path: str, name: str = "", max_chars: int = 4000) -> str:
         if not target.is_file():
             return f"Not a file: {target.name}"
 
+        if not _still_inside(target):
+            return _denial_message(target)
         content = target.read_text(encoding="utf-8", errors="ignore")
         if len(content) > max_chars:
             content = content[:max_chars] + f"\n\n[Truncated — {len(content)} total chars]"
@@ -686,6 +756,10 @@ def write_file(path: str, name: str = "", content: str = "",
         if not _is_safe_path(target):
             return _denial_message(target)
         target.parent.mkdir(parents=True, exist_ok=True)
+        if not _still_inside(target):
+            return (f"Refused: {target.name} no longer resolves inside the allowed "
+                    "folders (it changed while the write was prepared); "
+                    "nothing was written.")
 
         # Snapshot before writing. None means "did not exist", which is a
         # different undo (delete it) from "existed and had this in it".
@@ -700,9 +774,7 @@ def write_file(path: str, name: str = "", content: str = "",
             except Exception:
                 undoable = False           # binary, locked, unreadable
 
-        mode = "a" if append else "w"
-        with open(target, mode, encoding="utf-8") as f:
-            f.write(content)
+        _write_text_no_follow(target, content, append=append)
 
         action = "Appended to" if append else "Written to"
         if undoable:
