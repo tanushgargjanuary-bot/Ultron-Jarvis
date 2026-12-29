@@ -1870,6 +1870,10 @@ class JarvisLive:
             "speak": self.speak,
             "response": None,
             "session_memory": None,
+            # Receipt minted by core.custom_gate for a call the owner
+            # approved (issue #179); empty for routine calls. Never
+            # taken from model args — it rides the frozen call object.
+            "approval_token": getattr(fc, "_approval_token", None),
         }
         gw_outcome = await gateway.dispatch(
             name,

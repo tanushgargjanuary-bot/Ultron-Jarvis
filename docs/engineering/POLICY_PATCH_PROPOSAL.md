@@ -8,7 +8,11 @@ copy, the owner's yes, the owner's CONFIRM press, apply — revert available).
 Until it is applied, `policy.decide` alone still returns the old verdicts
 this proposal fixes; `tests/test_boundary_guard.py`
 (`CentralPolicyLimitationTests`) pins that fact so integration cannot happen
-silently. Issues #178 and #177 stay open until this lands.
+silently. Issues #178 and #177 stay open until this lands. Hunks 4-5 below
+(added 2026-12-29) cover the sibling reports #176 and #180 the same
+way. Issue #179 (double confirmation) needed no policy change —
+its approval-receipt plumbing shipped in code — so it is not part
+of this proposal.
 
 ## Why a separate proposal
 
@@ -122,6 +126,96 @@ table completion (issue #180 covers the nine tools missing from every
 table), with the boundary guard failing closed on the proven mixed tools
 meanwhile.
 
+## Hunk 4 — real `computer_settings` action names (#176)
+
+The current table names twelve actions the tool does not have (`volume`,
+`set_volume`, `brightness`, `night_light`, `do_not_disturb`, `wallpaper`,
+`reboot`, `sleep`, `hibernate`, `lock`, `sign_out`, `uninstall`) while 53
+real routine actions fall through to the misleading tool-level guarded
+verdict. Enumerated 2026-12-29 from `ACTION_MAP` plus `_VALUE_ACTIONS`
+(63 real names). Proposed replacement table:
+
+```python
+    "computer_settings": {
+        # Reversible settings, media and window actions.
+        "volume_up": Tier.ROUTINE, "volume_down": Tier.ROUTINE,
+        "volume_set": Tier.ROUTINE, "mute": Tier.ROUTINE,
+        "unmute": Tier.ROUTINE, "toggle_mute": Tier.ROUTINE,
+        "brightness_up": Tier.ROUTINE, "brightness_down": Tier.ROUTINE,
+        "dark_mode": Tier.ROUTINE, "pause_video": Tier.ROUTINE,
+        "play_pause": Tier.ROUTINE, "full_screen": Tier.ROUTINE,
+        "fullscreen": Tier.ROUTINE, "minimize": Tier.ROUTINE,
+        "maximize": Tier.ROUTINE, "snap_left": Tier.ROUTINE,
+        "snap_right": Tier.ROUTINE, "switch_window": Tier.ROUTINE,
+        "show_desktop": Tier.ROUTINE, "task_manager": Tier.ROUTINE,
+        "focus_search": Tier.ROUTINE, "refresh_page": Tier.ROUTINE,
+        "reload": Tier.ROUTINE, "reload_n": Tier.ROUTINE,
+        "close_tab": Tier.ROUTINE, "new_tab": Tier.ROUTINE,
+        "next_tab": Tier.ROUTINE, "prev_tab": Tier.ROUTINE,
+        "go_back": Tier.ROUTINE, "go_forward": Tier.ROUTINE,
+        "zoom_in": Tier.ROUTINE, "zoom_out": Tier.ROUTINE,
+        "zoom_reset": Tier.ROUTINE, "find_on_page": Tier.ROUTINE,
+        "scroll_up": Tier.ROUTINE, "scroll_down": Tier.ROUTINE,
+        "scroll_top": Tier.ROUTINE, "scroll_bottom": Tier.ROUTINE,
+        "page_up": Tier.ROUTINE, "page_down": Tier.ROUTINE,
+        "copy": Tier.ROUTINE, "paste": Tier.ROUTINE, "cut": Tier.ROUTINE,
+        "undo": Tier.ROUTINE, "redo": Tier.ROUTINE,
+        "select_all": Tier.ROUTINE, "enter": Tier.ROUTINE,
+        "escape": Tier.ROUTINE, "press_key": Tier.ROUTINE,
+        "type_text": Tier.ROUTINE, "open_settings": Tier.ROUTINE,
+        "file_explorer": Tier.ROUTINE, "open_run": Tier.ROUTINE,
+        # Can lose work or cut the owner off from the machine: ask first.
+        "close_app": Tier.GUARDED, "close_window": Tier.GUARDED,
+        "save": Tier.GUARDED, "lock_screen": Tier.GUARDED,
+        "sleep_display": Tier.GUARDED, "screen_off": Tier.GUARDED,
+        "toggle_wifi": Tier.GUARDED, "restart": Tier.GUARDED,
+        "shutdown": Tier.GUARDED,
+        # A screen capture, like computer_control's screenshot.
+        "screenshot": Tier.SENSOR,
+    },
+```
+
+Notes for the reviewer: `type_text`/`press_key`/`cut` are keyboard actions
+on whatever has focus — ROUTINE follows the `computer_control` precedent
+(whole tool routine, sensor/guarded only where its table says so). If the
+owner wants typing treated stricter, move those three to GUARDED in the
+same edit. `save` (Ctrl+S in the focused app) is GUARDED here because it
+can overwrite through an unknown dialog. The fabricated-`volume` test
+assertion is already replaced in `tests/test_policy.py`; the tripwire sets
+in `tests/test_policy_coverage.py` pin the drift until this hunk lands.
+
+## Hunk 5 — classify the nine unclassified discovered tools (#180)
+
+Verified 2026-12-29 against each tool's schema and handler (no file
+writes found except where noted). Proposed:
+
+- `OBSERVE_TOOLS` += `"web_read"`, `"skill_guide"`,
+  `"capability_guide"`, `"situation_report"`, `"reasoning"` — public-page
+  reader, doc list/read, capability lookup, situation read, pure compute
+  over supplied facts. Whole-tool observe means a *future* action on
+  these tools also inherits observe; the coverage tripwire catches new
+  tools, not new actions. Per-action tables instead if the owner prefers
+  tighter.
+- `ROUTINE_TOOLS` += `"media_control"` — `play_pause`, `next`,
+  `previous`, `stop`, `mute`, `volume_up`, `volume_down`: reversible
+  media keys (its TOOL `"tier": "routine"` string is action-loader budget
+  metadata and grants nothing by itself).
+- `_ACTION_TIERS["curriculum"]`: `subjects`, `show`, `units`, `topics`,
+  `plan`, `next`, `resources`, `progress`, `search`, `running`, `check`
+  OBSERVE; `done`, `reset` ROUTINE (they write the owner's own learning
+  progress; reversible bookkeeping).
+- `_ACTION_TIERS["philosophy"]`: `show`, `list`, `abilities`, `rules`
+  OBSERVE; `adopt`, `blend`, `reset` ROUTINE (voice-weight state,
+  reversible via `reset`).
+- `_ACTION_TIERS["health_center"]`: `status`, `scan`, `scan_bridges`,
+  `jobs`, `job` OBSERVE; `ignore`, `dismiss`, `restore` ROUTINE (issue
+  bookkeeping, reversible, no code changed — the handler says so itself);
+  `fix` GUARDED (starts a background repair job).
+- Same-patch drift cleanup from the #176 inventory: `video_player` table
+  names `pause`/`seek`, which do not exist, and omits `mute`/`unmute`;
+  replace with `play`/`stop`/`mute`/`unmute` ROUTINE. (`desktop_control`'s
+  fake `screenshot` entry is covered by hunk 2.)
+
 ## After applying (owner, via self-change)
 
 1. Flip `CentralPolicyLimitationTests` in `tests/test_boundary_guard.py` to
@@ -129,6 +223,11 @@ meanwhile.
 2. Add `test_policy.py` rows: `file_processor run` guarded,
    `desktop_control clean` guarded, `desktop_control list` routine,
    `file_controller copy` inside-workspace routine / outside guarded.
+   Plus, for hunks 4-5: the real `computer_settings` routine names
+   allowed, `web_read`/`media_control` allowed, `health_center fix`
+   guarded — and the tripwire sets in
+   `tests/test_policy_coverage.py` emptied to the new truth in the
+   same commit.
 3. Re-run `scripts/fast_verify.py` and the full hosted Linux/Windows suite
    on the exact head; only then close #178 and #177.
 4. Rollback: the self-change revert entry, or `git revert -m 1` of the

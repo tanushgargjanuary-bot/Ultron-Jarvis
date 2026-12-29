@@ -1,5 +1,57 @@
 # Session Log (Trimmed)
 
+## 2026-12-29 — One confirmation, one execution (#179 receipts); policy drift pinned by tripwires (#176/#180)
+
+**Problem.** The remaining precise reports from today's AI reviews.
+Restart/shutdown/toggle_wifi asked twice: the outer gate banner, then the
+handler's own gate parked again — after the first CONFIRM nothing had
+happened, yet the log already read "Confirmed". The computer_settings
+policy table names twelve actions that do not exist while 53 real ones
+(volume/brightness/window actions among them) fall through to a
+misleading guarded banner, hidden by a test asserting a fabricated
+"volume" action. Nine discovered tools sit in no policy table at all, so
+read-only calls banner as "unclassified". core/policy.py stays protected:
+#176/#180 table fixes are hunks 4-5 of
+docs/engineering/POLICY_PATCH_PROPOSAL.md; #179 needed no protected change.
+
+**Done.** Approval receipts: custom_gate.run_approved mints a single-use
+token bound to the frozen tool+args digest and carries it on the frozen
+call object (never in model args, never shown to the model); main
+forwards it through action_ctx; action_loader passes it only to handlers
+declaring it; actions/computer_settings consumes it via
+custom_gate.consume_receipt (120 s TTL, popped on first use, wrong-args/
+replay/expiry all refused) and executes with no second banner. Without a
+receipt — direct/internal invocation; the planner registers no
+computer_settings (verified in custom_jarvis/) — the handler's own gate
+still applies and nothing executes. #176: the fabricated-volume assertion
+in tests/test_policy.py replaced with real-name assertions. Drift
+tripwires (tests/test_policy_coverage.py) pin the exact invalid-key sets
+(computer_settings 12, desktop_control screenshot, video_player
+pause/seek) and the exact nine unclassified discovered tools, flipping
+deliberately when the proposal hunks land. Proposal gains hunk 4 (full
+63-name computer_settings table: 53 routine / 9 guarded / screenshot
+sensor, enumerated from ACTION_MAP + _VALUE_ACTIONS) and hunk 5 (#180:
+web_read/skill_guide/capability_guide/situation_report/reasoning
+observe; media_control routine; curriculum/philosophy/health_center
+per-action — done/reset and adopt/blend/reset are reversible state
+writes, health_center fix guarded).
+
+**Evidence.** New tests/test_computer_settings_receipt.py (8 tests:
+direct call asks once and executes nothing; bogus/replayed/expired/
+wrong-args receipts blocked; valid receipt executes once with no second
+prompt; end-to-end through custom_gate = one prompt + one execution) and
+tests/test_policy_coverage.py (5 tripwire tests). Neighbouring batch
+(boundary guard, ui diagnostics, policy, batch gate, architecture
+boundaries, ceilings, live probe, file suites, gateway, doc references)
+194 tests OK locally (2 Qt skipped, run in CI); fast_verify 12/12 after
+MAP regen; TheCeilings at baseline. Round stacked on the #181 commit for
+delivery as its own PR once #181 merges (same files).
+
+**Next.** Owner merges #181, then this round's draft; optionally applies
+POLICY_PATCH_PROPOSAL hunks 1-5 through self-change and flips the
+tripwires. AQ. Stage-2 diagnostics still await owner-run output —
+unchanged.
+
 ## 2026-12-29 — Policy fallback hole closed at the dispatch boundary (#178/#177); diagnostics worker off Qt signals (#175)
 
 **Problem.** Two AI-filed reviews (issues #175–#180) found that actions
