@@ -216,6 +216,33 @@ writes found except where noted). Proposed:
   replace with `play`/`stop`/`mute`/`unmute` ROUTINE. (`desktop_control`'s
   fake `screenshot` entry is covered by hunk 2.)
 
+## Hunk 6 — bind sensor grants to a task (#146)
+
+`grant(scope, seconds)` today writes the process-global
+`_grants: dict[str, float]`; one `grant("sensor", ...)` opens every
+sensor tool for every task, with no task, tool or revocation identity.
+Traced 2026-12-29: `grant()` has no production caller (only
+`scripts/proof_gate.py`), so the hole is latent — but any future
+internal grant would silently become a cross-task bypass. The gate
+side is already closed (`core/custom_gate.py` requires a task-bound
+record; see round-32 tests). The central correction, when the owner
+applies it:
+
+- `_grants` keyed by `(task_id, scope)` instead of `scope`:
+  `grant(scope, seconds=600, *, task_id: str)` stores under the pair;
+  `revoke(*, task_id=None, scope=None)` drops one task's grants (or
+  one scope's) instead of clearing the world.
+- `decide()` consults `_granted(Tier.SENSOR)` only when the call
+  carries a task (the classification path gains an optional
+  `task_id` parameter, default `None` = today's behaviour for
+  unbound callers); a grant for a *different* task never matches.
+- `proof_gate.py`'s rehearsal grant passes its own rehearsal task id,
+  so the proof keeps working unchanged in shape.
+
+Behaviour change to note: any caller still using the bare
+`grant("sensor")` form gets a grant for the `None` task only — the
+gate's task-bound record remains the production path.
+
 ## After applying (owner, via self-change)
 
 1. Flip `CentralPolicyLimitationTests` in `tests/test_boundary_guard.py` to
