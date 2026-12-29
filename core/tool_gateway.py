@@ -108,6 +108,7 @@ def parse_outcome(
     scheduling: str | None = None,
     audit_line: str = "",
     failed_exc: bool = False,
+    unknown: bool = False,
 ) -> ToolOutcome:
     """Parse structured status and reason code from a tool's text return value."""
     text = str(raw_result if raw_result is not None else "Done.")
@@ -125,7 +126,14 @@ def parse_outcome(
                 reason_code = tok.partition("=")[2].strip('"')[:64]
                 break
 
-    retryable = status in (outcome.FAILED, outcome.UNVERIFIED) and not failed_exc
+    if unknown:
+        # A timeout cancels the await, not necessarily the work (issue #148):
+        # an executor thread may still be running the side effect. The
+        # outcome is unknown — never a retryable failure, never a success.
+        status = outcome.UNVERIFIED
+        reason_code = "outcome_unknown"
+    retryable = (status in (outcome.FAILED, outcome.UNVERIFIED)
+               and not failed_exc and not unknown)
     return ToolOutcome(
         status=status,
         raw_result=text,
@@ -248,14 +256,20 @@ class ToolGateway:
 
         t0 = time.monotonic()
         source, sched, failed_exc, raw_result = "unknown", None, False, "Done."
+        timed_out = False
         try:
             source, sched, raw_result = await self._invoke(
                 name, args, ctx, mcp_tools, action_registry, plugin_registry, action_ctx, plugin_player
             )
         except asyncio.TimeoutError as exc:
             failed_exc = True
+            timed_out = True
             failures.note(f"tool.{name}", exc)
-            raw_result = f"Tool '{name}' timed out after {ctx.timeout_s:.0f}s"
+            raw_result = (
+                f"Tool '{name}' timed out after {ctx.timeout_s:.0f}s. "
+                "The worker may still be running, so the outcome is unknown "
+                "— do not repeat this call unless the tool is idempotent."
+            )
             if on_error is not None:
                 on_error(name, exc)
         except Exception as exc:
@@ -275,6 +289,7 @@ class ToolGateway:
             scheduling=sched,
             audit_line=audit_line,
             failed_exc=failed_exc,
+            unknown=timed_out,
         )
         self._telemetry.append(
             TelemetryEvent(
