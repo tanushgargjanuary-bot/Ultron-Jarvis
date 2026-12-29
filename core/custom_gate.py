@@ -36,12 +36,21 @@ CHANGED 2026-12-29 — boundary guard for the policy table-fallback hole (#178/#
     freeze-and-confirm flow guarded calls already use. It never loosens a policy
     verdict. The central policy correction is proposed for owner review in
     docs/engineering/POLICY_PATCH_PROPOSAL.md.
+
+CHANGED 2026-12-29 — approval receipts, one confirmation one execution (#179)
+    run_approved mints a single-use receipt bound to the frozen tool+args
+    digest and carries it on the frozen call object to the handler.
+    computer_settings restart/shutdown/toggle_wifi consume it instead of
+    parking a second banner; without a receipt they keep their own gate.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+import secrets
+import threading
+import time
 from pathlib import Path
 
 from core import confirm, display_text, policy
@@ -207,6 +216,60 @@ def _decide(name, args):
 
 
 
+# Approval receipts (issue #179) --------------------------------------------
+# When run_approved executes a confirmed call, it mints a single-use receipt
+# bound to the exact frozen tool+args digest and hands it to the handler on
+# the frozen call object — never inside model-controlled arguments, never
+# returned to the model. A handler that must prove a human decision
+# (computer_settings restart/shutdown/toggle_wifi) consumes it through
+# consume_receipt instead of asking a second time, so one confirmation
+# produces exactly one execution. Tokens are random, expire quickly, and
+# are popped on first use; a model-supplied "confirmed" field cannot forge
+# one. Without a valid receipt those handlers keep their own gate and
+# still execute nothing.
+_RECEIPTS: dict[str, tuple[str, str, float]] = {}
+_RECEIPTS_LOCK = threading.Lock()
+_RECEIPT_TTL_S = 120.0
+
+
+def _receipt_digest(name, args) -> str:
+    from core.tool_gateway import compute_args_digest, strip_null_args
+
+    return compute_args_digest(name, strip_null_args(dict(args or {})))
+
+
+def _prune_receipts(now: float) -> None:
+    stale = [tok for tok, (_t, _d, born) in _RECEIPTS.items()
+             if now - born > _RECEIPT_TTL_S]
+    for tok in stale:
+        _RECEIPTS.pop(tok, None)
+
+
+def mint_receipt(name, args) -> str:
+    """Issue a one-shot approval receipt for this exact tool+args digest."""
+    token = secrets.token_hex(24)
+    now = time.monotonic()
+    with _RECEIPTS_LOCK:
+        _prune_receipts(now)
+        _RECEIPTS[token] = (name, _receipt_digest(name, args), now)
+    return token
+
+
+def consume_receipt(token, name, args) -> bool:
+    """True only for a fresh, unconsumed receipt minted for this tool+args."""
+    if not token:
+        return False
+    now = time.monotonic()
+    with _RECEIPTS_LOCK:
+        entry = _RECEIPTS.pop(str(token), None)
+        _prune_receipts(now)
+    if entry is None:
+        return False
+    tool, digest, born = entry
+    return (tool == name and now - born <= _RECEIPT_TTL_S
+            and digest == _receipt_digest(name, args))
+
+
 async def dispatch(fc, handler, player, response_factory):
     """Decide what to do with one tool call from the model, and return the response to send back.
 
@@ -265,6 +328,7 @@ async def dispatch(fc, handler, player, response_factory):
         )
 
     def run_approved():
+        frozen._approval_token = mint_receipt(name, frozen.args)
         future = asyncio.run_coroutine_threadsafe(handler(frozen), loop)
         try:
             result = future.result(timeout=300)

@@ -972,11 +972,30 @@ def _suggest(description: str) -> str:
         f"are: {hint}. Which was meant?",
         said=description)
 
+def _consume_gate_receipt(token, params) -> bool:
+    """True when the outer gate minted a fresh receipt for this exact call.
+
+    The receipt is issued by core.custom_gate.run_approved after the owner
+    pressed CONFIRM, bound to the frozen tool+args digest, single-use.
+    It arrives via the execution context — never inside model-controlled
+    parameters — so a model cannot forge one. Any doubt is False: the
+    caller then keeps this handler's own confirmation gate below.
+    """
+    try:
+        from core import custom_gate
+
+        return custom_gate.consume_receipt(
+            token, "computer_settings", dict(params or {}))
+    except Exception:
+        return False
+
+
 def computer_settings(
     parameters: dict = None,
     response=None,
     player=None,
     session_memory=None,
+    approval_token=None,
 ) -> str:
     """The settings tool the assistant calls.
 
@@ -1023,6 +1042,21 @@ def computer_settings(
             return outcome.failed("computer_settings",
                                   "that is not an action this tool has",
                                   wanted=raw_action)
+        # One confirmation, one execution (issue #179): when this call
+        # arrived through core.custom_gate, the owner already answered
+        # the gate's banner and run_approved minted a receipt for this
+        # exact call — execute now, with no second banner. Without a
+        # valid receipt (direct/internal invocation) this handler's own
+        # gate below still applies and nothing executes until a human
+        # presses CONFIRM.
+        if approval_token and _consume_gate_receipt(approval_token, params):
+            try:
+                func()
+            except Exception as e:
+                print(f"[Settings] Action failed ({action}): {e}")
+                return outcome.failed("computer_settings",
+                                      f"it failed: {e}", wanted=action)
+            return outcome.done("computer_settings", wanted=action)
         if confirm.pending_title():
             return outcome.ask(
                 "computer_settings",

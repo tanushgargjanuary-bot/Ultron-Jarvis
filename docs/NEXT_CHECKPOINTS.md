@@ -10,16 +10,17 @@
 - `ui.py`: setup diagnostics worker no longer emits a Qt signal from its thread (issue #175). It appends `(generation, lines)` to a plain deque; the overlay's own QTimer drains it on the UI thread and discards stale generations.
 - `actions/file_controller.py`: the Windows Startup folder is now a sensitive path, refused outright even behind a confirmation.
 - Tests: `tests/test_boundary_guard.py`, `tests/test_ui_diagnostics.py`. Docs: `docs/engineering/POLICY_PATCH_PROPOSAL.md`, SESSION_LOG, log.txt MARK LVII, INDEX.
+- Round 28 (stacked on the round above): approval receipts end the double confirmation for restart/shutdown/toggle_wifi (#179); the fabricated policy `volume` test is replaced with real names (#176); drift tripwires pin the invalid table keys and the nine unclassified tools (#176/#180) pending proposal hunks 4-5.
 
 ### Evidence boundaries
 
 - Local (sandbox venv): neighbouring batch 133 tests OK (2 Qt functional tests skipped — no Qt libs in the sandbox; they run in CI), `scripts/fast_verify.py` 12/12, `TheCeilings` at baseline, architecture boundaries green. Exact-head hosted Linux/Windows checks remain the authority for Qt and platform paths.
-- Not proven here: real voice-session dispatch on the owner's machine (cannot run in the sandbox); the central `core/policy.py` verdicts (protected file — owner self-change approval pending, see the proposal). Issues #178/#177 remain open until that patch is integrated; #175 closes with this round's merge.
+- Not proven here: real voice-session dispatch on the owner's machine (cannot run in the sandbox); the central `core/policy.py` verdicts (protected file — owner self-change approval pending, see the proposal). Issues #178/#177 remain open until that patch is integrated; #175 closes with this round's merge; #176/#180 likewise pending hunks 4-5; #179 closes with the stacked round.
 - Unchanged from the previous round: AQ. key Stage-2 diagnostics still await owner-run output (RUN LIVE DIAGNOSTICS button or `scripts/diagnose_live_key.py`).
 
 **Next actions**
 1. Owner reviews/merges this round's Jarvis draft PR; optionally approves `docs/engineering/POLICY_PATCH_PROPOSAL.md` through the five-stage `core/self_change.py` path, then flips `CentralPolicyLimitationTests`.
-2. Policy cluster continues: #176 (computer_settings tier names), #179 (double confirmation), #180 (nine tools missing from policy tables).
+2. Policy cluster: #179 fixed in code (receipts, with this stack); #176/#180 await proposal hunks 4-5 through self-change, tripwires in `tests/test_policy_coverage.py`.
 3. Owner runs the AQ. Live diagnostics and shares the sanitized DIAG block for the Stage-3 decision.
 4. Re-read live GitHub refs before acting; snapshots here are dated evidence, not live state.
 
