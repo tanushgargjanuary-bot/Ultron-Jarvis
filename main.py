@@ -3106,8 +3106,11 @@ class JarvisLive:
         """
         self._live_model = str(live_model or "")
         if self._engine_caps is None:
-            client = _gemini.live_client(
-                _get_api_key(), "v1alpha" if self._enhanced_live else "v1beta")
+            _api_key = _get_api_key()
+            _version = "v1alpha" if self._enhanced_live else "v1beta"
+            print(f"[JARVIS] Live connect model={live_model} version={_version} "
+                  f"keylen={len(_api_key)}")
+            client = _gemini.live_client(_api_key, _version)
             async with client.aio.live.connect(model=live_model,
                                                config=config) as session:
                 yield session

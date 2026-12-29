@@ -562,6 +562,8 @@ async def _live_turn(parts: list, system: str, key: str, timeout_s: float) -> st
     """
     from google.genai import types as gtypes
 
+    print(f"[JARVIS] Live connect (one-shot) model={_live_model()} "
+          f"version={API_VERSION} keylen={len(str(key or '').strip())}")
     cl = live_client(key, API_VERSION)
     # Silence the persona, or it answers instead of complying.
     #
