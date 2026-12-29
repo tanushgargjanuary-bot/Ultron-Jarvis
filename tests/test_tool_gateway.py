@@ -117,7 +117,11 @@ class ToolGatewayTests(unittest.TestCase):
         rc, rt = asyncio.run(_run())
         self.assertEqual(rc.status, outcome.FAILED)
         self.assertEqual(rc.reason_code, "cancelled")
-        self.assertEqual(rt.status, outcome.FAILED)
+        # A timeout is outcome-unknown (issue #148): the await was cancelled,
+        # the work may not have been. Never a plain failure, never retryable.
+        self.assertEqual(rt.status, outcome.UNVERIFIED)
+        self.assertEqual(rt.reason_code, "outcome_unknown")
+        self.assertFalse(rt.retryable)
         self.assertIn("timed out", rt.raw_result)
 
 
