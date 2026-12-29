@@ -225,11 +225,11 @@ edit the module docstring instead and run it again.
 | `tts_piper.py` | 535 | Piper — a neural voice that runs on this machine, in about fifty languages. | test_piper_download, test_providers_panel_reports, test_providers_panel_threads, test_suite_providers |
 | `tts_system.py` | 468 | Speech synthesis through the operating system's own voices. | test_providers_panel_reports, test_providers_panel_threads, test_tts_fallback |
 
-## `memory/` — 2 modules, 1,862 lines
+## `memory/` — 2 modules, 1,872 lines
 
 | Module | Lines | What it is | Test |
 |---|---|---|---|
-| `config_manager.py` | 1,060 | Settings and keys: the one module that reads and writes `config/api_keys.json`. | test_atomic_file, test_bugfix_pass, test_config_safety, test_curriculum, test_edge_cases, test_file_controller_hardening, test_gemini_resilience, test_hud_fixes, test_local_fallback, test_mark_integration, test_native_watch, test_persona_switch_settings, test_philosophy, test_providers_panel_reports, test_providers_panel_threads, test_runtime_files_ignored, test_shipping, test_suite_assistant, test_triggers, test_ui_settings_writes, test_verify_script |
+| `config_manager.py` | 1,070 | Settings and keys: the one module that reads and writes `config/api_keys.json`. | test_atomic_file, test_bugfix_pass, test_config_safety, test_curriculum, test_edge_cases, test_file_controller_hardening, test_gemini_resilience, test_hud_fixes, test_local_fallback, test_mark_integration, test_native_watch, test_persona_switch_settings, test_philosophy, test_providers_panel_reports, test_providers_panel_threads, test_runtime_files_ignored, test_shipping, test_suite_assistant, test_triggers, test_ui_settings_writes, test_verify_script |
 | `memory_manager.py` | 802 | The long-term memory: what the user has asked Ultron to remember. | test_atomic_file, test_edge_cases, test_memory_changes, test_memory_safety, test_proof_gate, test_runtime_files_ignored, test_session_memory_search, test_suite_assistant, test_suite_safety, test_unified_undo, test_verify_script |
 
 ## `scripts/` — 33 modules, 11,627 lines
@@ -270,7 +270,7 @@ edit the module docstring instead and run it again.
 | `verify_display.py` | 162 | Does the window actually draw? Render it and look at the pixels. | test_suite_algorithms |
 | `verify_windows.py` | 386 | What only real Windows can answer, asked on real Windows. | test_suite_algorithms, test_ui_bridge |
 
-## `tests/` — 158 modules, 42,094 lines
+## `tests/` — 158 modules, 42,129 lines
 
 | Module | Lines | What it is | Test |
 |---|---|---|---|
@@ -301,7 +301,7 @@ edit the module docstring instead and run it again.
 | `test_child_output.py` | 230 | A background program's output is logged, not thrown away. | — |
 | `test_collect_install.py` | 206 | Offline tests for scripts/collect_install.py. | — |
 | `test_computer_capability.py` | 22 | Computer-control failures are recorded without running real desktop actions. | — |
-| `test_config_safety.py` | 340 | `memory/config_manager.py` must never lose the owner's keys. | test_config_safety |
+| `test_config_safety.py` | 375 | `memory/config_manager.py` must never lose the owner's keys. | test_config_safety |
 | `test_conversation_context.py` | 32 | Tests that prior conversation is carried into a new session. | — |
 | `test_core_foundation.py` | 55 | Behavioral tests closing the remaining MAP.md module-coverage gaps: | — |
 | `test_cost_accounting.py` | 171 | Cost estimates use only explicit, source-documented owner pricing. | — |
@@ -325,7 +325,7 @@ edit the module docstring instead and run it again.
 | `test_find_files_sensitive.py` | 62 | A folder search must not walk into a key store. | — |
 | `test_fuzzy.py` | 401 | tests/test_fuzzy.py — the matcher, measured as an accuracy, not a vibe. | test_fuzzy |
 | `test_gate_holds_input.py` | 120 | While the owner is being asked something, nothing but a read runs. | — |
-| `test_gemini_api_version.py` | 176 | Every Gemini client the program builds says which API version it wants. | test_live_probe |
+| `test_gemini_api_version.py` | 176 | Every Gemini client the program builds says which API version it wants. | test_config_safety, test_live_probe |
 | `test_gemini_local_auto_fallback.py` | 44 | Test automatic local model failover when cloud rungs are exhausted. | test_gemini_resilience |
 | `test_gemini_resilience.py` | 359 | `core/gemini.py`: what counts as an outage, which key is in use, and who may answer. | test_gemini_local_auto_fallback |
 | `test_glossary.py` | 150 | GLOSSARY.md: the words the owner reads, defined once, in plain words. | — |

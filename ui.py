@@ -8321,7 +8321,12 @@ class MainWindow(QMainWindow):
         saved = True
         try:
             from memory.config_manager import apply_first_run, get_provider_mode
-            apply_first_run(os_name=os_name, gemini_api_key=key, providers=providers)
+            # The box is prefilled with the saved key, so an empty box at
+            # submit is a deliberate clear ("run without Gemini"), not "not
+            # typed" — honor it, or a refused key can never be removed from
+            # this screen and the provider-only mode never engages.
+            apply_first_run(os_name=os_name, gemini_api_key=key,
+                            providers=providers, clear_gemini_key=not key)
             mode = get_provider_mode()
         except Exception as exc:
             # On screen, not on a console nobody opens. The window closes the

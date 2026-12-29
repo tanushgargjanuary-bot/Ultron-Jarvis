@@ -683,12 +683,18 @@ def has_a_brain() -> bool:
 
 
 def apply_first_run(*, os_name: str = "", gemini_api_key: str = "",
-                    providers: list | None = None, mode: str = "") -> dict:
+                    providers: list | None = None, mode: str = "",
+                    clear_gemini_key: bool = False) -> dict:
     """Write the first-run answers without losing anything already set.
 
     `providers` is a list of {"id": "<provider>@<service>", "values": {...}}.
     An empty key is never written — a blank field means "I did not type one",
-    not "delete the one I had". Returns the config as it stands afterwards.
+    not "delete the one I had". `clear_gemini_key=True` is the one deliberate
+    exception, for the setup screen only: its key box is prefilled with the
+    saved key, so an empty box at submit there means "remove it", and without
+    the flag a refused key could never be cleared from setup — the provider
+    mode that replaces it would never engage, and every launch looped back
+    into the same refusal. Returns the config as it stands afterwards.
     """
     # One transaction: the old version read with load_api_keys() and wrote the
     # WHOLE config back with _patch_config(**cfg), so any setting saved between
@@ -698,18 +704,22 @@ def apply_first_run(*, os_name: str = "", gemini_api_key: str = "",
     # write must raise instead of returning a config that is not on disk.
     with _config_txn(strict=True) as cfg:
         _apply_first_run_answers(cfg, os_name=os_name, gemini_api_key=gemini_api_key,
-                                 providers=providers, mode=mode)
+                                 providers=providers, mode=mode,
+                                 clear_gemini_key=clear_gemini_key)
     return dict(cfg)
 
 
 def _apply_first_run_answers(cfg: dict, *, os_name: str, gemini_api_key: str,
-                             providers: list | None, mode: str) -> None:
+                             providers: list | None, mode: str,
+                             clear_gemini_key: bool = False) -> None:
     """Merge the first-run answers into `cfg` in place (see `apply_first_run`)."""
     if str(os_name or "").strip():
         cfg["os_system"] = str(os_name).strip()
     key = str(gemini_api_key or "").strip()
     if key:
         cfg["gemini_api_key"] = key
+    elif clear_gemini_key:
+        cfg.pop("gemini_api_key", None)
 
     block = cfg.get("providers")
     block = dict(block) if isinstance(block, dict) else {}
