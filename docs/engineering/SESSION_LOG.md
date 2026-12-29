@@ -1,5 +1,33 @@
 # Session Log (Trimmed)
 
+## 2026-12-29 — Live key diagnostic probe (`core/live_probe.py`)
+
+**Problem.** The owner's Google `AQ.` Auth key is refused by the Live API with
+close 1007 ("API key not valid") even after the key is sent in the
+`x-goog-api-key` header (#138). From the outside, a bad key, a Live-entitlement
+problem on an AQ. key, and a version-specific refusal all look identical.
+
+**Done.** On the first key-refusal of each pasted key, the reconnect loop now
+runs `core/live_probe.py` as a background task: a REST `/v1beta/models` check
+plus raw WebSocket Live handshakes (header auth, smallest legal setup) on both
+`v1beta` and `v1alpha`. Results are written to the Activity Log as key-safe
+`DIAG:` lines (first4/last4 + length only; server text scrubbed) with a plain
+reading of what the three answers jointly mean. Once per distinct key (by
+hash); `ULTRON_LIVE_PROBE=0` opts out. Wired at the existing
+`close_codes.kind(...) == "key"` branch in `main.py`; no prefix validation was
+added or removed.
+
+**Evidence.** `tests/test_live_probe.py` (16 tests) passes locally against a
+local WebSocket server and mocked REST transport, including scrubbing a
+server echo of the key. Neighbouring suites (`test_gemini_api_version`,
+`test_gemini_resilience`, `test_api_key_detect`, `test_bootstrap`) pass
+locally. Lint ratchet vs base `0ef9aea`: 0 new findings. NOT yet proven: a real
+Google `setupComplete` with the owner's key — that can only happen on the
+owner's machine; the DIAG block in his log is the evidence to collect next.
+
+**Next.** Owner merges, relaunches, and sends back the `DIAG:` lines; the
+reading line then points at key/project vs Live entitlement vs app setup.
+
 
 ## 2026-12-04 — ULTRON prototype v0 reaches 81.1% hosted proof coverage
 

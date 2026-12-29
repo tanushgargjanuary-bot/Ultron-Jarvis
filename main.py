@@ -136,6 +136,7 @@ _crash.install()
 _RECONNECT_BASE = float(_reconnect.BASE_DELAY)
 from core.action_loader import sanitize_declarations, strip_meta
 from core import close_codes
+from core import live_probe
 from actions.screen_processor  import _capture_camera, _capture_screen
 from actions.system_monitor    import SystemMonitor, get_system_status
 from actions.proactive         import ProactiveEngine
@@ -362,6 +363,51 @@ def _get_api_key() -> str:
 def _has_gemini_key() -> bool:
     """Whether Live is even possible here. Used to describe a failure honestly."""
     return bool(_get_api_key())
+
+
+# Keys (by hash, never the key itself) the Live diagnostic has already run for.
+# The reconnect loop can hit the same refusal many times an evening; the owner
+# needs the answer once per pasted key, not a DIAG block per retry.
+_LIVE_PROBE_SEEN: set[str] = set()
+
+
+def _maybe_probe_live_key(ui, model: str, session_version: str) -> None:
+    """First key-refusal of a pasted key: ask Google directly, in the log.
+
+    Runs `core/live_probe.py` as a background task -- REST acceptance plus a raw
+    Live handshake on both API versions -- so the next "1007" screenshot carries
+    evidence instead of a guess. Key-safe by construction (see that module),
+    once per distinct key, and never allowed to disturb the reconnect loop.
+    """
+    try:
+        if not live_probe.enabled():
+            return
+        key = _get_api_key()
+        if not key:
+            return
+        seen = live_probe.fingerprint(key)
+        if seen in _LIVE_PROBE_SEEN:
+            return
+        _LIVE_PROBE_SEEN.add(seen)
+        asyncio.get_running_loop().create_task(
+            _run_live_probe(ui, key, model, session_version))
+    except Exception:                                             # noqa: BLE001
+        pass
+
+
+async def _run_live_probe(ui, key: str, model: str, session_version: str) -> None:
+    """Run the probe and put its DIAG lines in the Activity Log. Never raises."""
+    try:
+        lines = await live_probe.run_probe(
+            key, model, session_version=session_version)
+    except Exception as error:                                    # noqa: BLE001
+        lines = [f"DIAG: the key check itself failed ({type(error).__name__}) "
+                 "-- the app is unaffected."]
+    for line in lines:
+        try:
+            ui.write_log(line)
+        except Exception:                                         # noqa: BLE001
+            pass
 
 
 def _load_system_prompt() -> str:
@@ -3483,6 +3529,9 @@ class JarvisLive:
                 # Invalid API key — stop hammering the API, prompt re-configuration.
                 # The message decides, never the number: see core/close_codes.py.
                 if close_codes.kind(err_str) == "key":
+                    _maybe_probe_live_key(
+                        self.ui, live_model,
+                        "v1alpha" if self._enhanced_live else "v1beta")
                     self.ui.write_log(
                         "ERR: the GEMINI LIVE key was refused — paste a Google AI Studio key "
                         "into the GEMINI LIVE box. Setup reopened; your saved "
