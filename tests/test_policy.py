@@ -102,7 +102,19 @@ class PolicyClassificationTests(unittest.TestCase):
 
     def test_shutdown_asks_even_though_the_tool_is_mixed(self):
         self.assertFalse(policy.decide("computer_settings", {"action": "shutdown"}).allow)
-        self.assertTrue(policy.decide("computer_settings", {"action": "volume"}).allow)
+
+    def test_volume_actions_are_real_tool_names_not_volume(self):
+        # Issue #176: this test used to assert a fabricated "volume"
+        # action. The real names exist in the tool; today they fall
+        # through to the guarded tool-level verdict — known drift
+        # tripwired in tests/test_policy_coverage.py until the owner
+        # applies the POLICY_PATCH_PROPOSAL hunk (protected file).
+        from actions import computer_settings as settings_tool
+
+        self.assertNotIn("volume", settings_tool.ACTION_MAP)
+        self.assertIn("volume_up", settings_tool.ACTION_MAP)
+        self.assertFalse(
+            policy.decide("computer_settings", {"action": "volume_up"}).allow)
 
     def test_closing_an_app_asks_because_work_can_be_lost(self):
         self.assertFalse(policy.decide("computer_control", {"action": "close_app"}).allow)
