@@ -1,5 +1,46 @@
 # Session Log (Trimmed)
 
+## 2026-12-29 — Legacy Groq fallback retired (#149); claim/release lines pinned in AGENTS.md (#7); Notion rule verified already on main (#2)
+
+**Problem.** Three of the oldest small items, taken smallest-first from
+the remaining 32. #149: custom_jarvis/brain.py carried a Groq client,
+retry/backoff transport and per-method live-LLM branches under a
+hard-coded model list. #7: the claim-before-you-start rule existed in
+AGENTS.md in prose but not in the exact one-line formats agents were
+asked to post. #2: the Notion writing rules were asked to reach main as
+docs/AGENT_NOTION.md plus a pointer.
+
+**Done.** #149: reachability traced first — the only production
+construction (custom_jarvis/service.py) passes api_key="", the groq
+package is absent from requirements.txt so the lazy import always
+failed, no caller outside brain.py touched the live path, and no test
+referenced it. The brain is heuristic-only in production today; the
+transport now says so: client construction, _call_groq_with_retry,
+is_live and every live branch deleted (brain.py 1379 -> 967 lines),
+chat_with_tools keeps its signature and returns the offline payload,
+constructor parameters are accepted and ignored for compatibility, and
+the groq-only settings (DEFAULT_GROQ_MODEL, GROQ_TEMPERATURE,
+get_groq_api_key) are removed from custom_jarvis/settings.py. MARK's
+provider routing is untouched; no router was added to dead code.
+#7: AGENTS.md claim paragraph now carries the literal formats —
+`claim: <branch> <what> <files> — <agent>` before editing overlapping
+work, `released: <branch> <commit>` before pushing. #2: verified, no
+code change needed — docs/AGENT_NOTION.md (all eight rules) and the
+AGENTS.md pointer are already on main; the Notion page remains the
+living copy per that file.
+
+**Evidence.** New tests/test_brain_heuristic.py (10 tests: fake client
+never touched even with a live-looking key, live surface gone,
+heuristic classify/decompose/reflect/conversation/summary behaviour
+pinned). Neighbours tests.test_autonomy_upgrades +
+tests.test_suite_assistant: 197 OK (3 skipped). Lint ratchet clean vs
+the round-28 merge; ceilings unchanged (deletion only).
+
+**Next.** Owner merges round-29 (#186) and this round's draft; #149
+and #7 then close by hand (or via the Issue Tidy action), #2 likewise
+(verified, no code). Remaining 29 continue smallest-first. AQ.
+Stage-2 diagnostics still await owner-run output — unchanged.
+
 ## 2026-12-29 — One confirmation, one execution (#179 receipts); policy drift pinned by tripwires (#176/#180)
 
 **Problem.** The remaining precise reports from today's AI reviews.

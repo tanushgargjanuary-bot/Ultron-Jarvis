@@ -34,7 +34,9 @@ agent or model. Do not create an issue or PR only to add process to a tiny chang
 
 **Claim overlapping work.** When multiple agents or contributors may touch the same area,
 reserve a clear scope in an existing issue or PR before editing. State the branch and
-files. A solo change does not need a compulsory claim on issue #7. Never let two agents
+files with one comment: `claim: <branch> <what> <files> — <agent>`. Before pushing,
+leave one line on the same issue/PR: `released: <branch> <commit>`. A solo change does
+not need a compulsory claim on issue #7. Never let two agents
 edit the same working branch at the same time without explicit coordination.
 
 ## Repository Cleanliness Standard - every agent, every task
