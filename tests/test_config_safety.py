@@ -321,6 +321,41 @@ class FirstRunTellsTheTruth(WithATemporaryConfig):
         self.assertEqual(cfg["os_system"], "windows")
         self.assertIn("openai_compat@groq", cfg["providers"]["creds"], "kept what was there")
 
+    def test_a_blank_key_alone_still_keeps_the_saved_one(self):
+        # The default contract, unchanged: blank means "not typed here", so a
+        # partial save can never delete the owner's key by accident.
+        self.write_settings(dict(SECRETS))
+        cfg = cm.apply_first_run(os_name="windows", gemini_api_key="")
+        self.assertEqual(cfg["gemini_api_key"], SECRETS["gemini_api_key"])
+
+    def test_clearing_the_key_removes_it_and_starts_the_pipeline(self):
+        # The setup-box path: the prefilled box emptied on purpose while a
+        # provider was added. The saved (refused) key must actually go, and
+        # with no key left this same save must select provider mode — if the
+        # key stayed, the mode branch below never fired and every launch
+        # looped back into the Live refusal the owner had just left.
+        self.write_settings(dict(SECRETS))
+        cfg = cm.apply_first_run(
+            os_name="windows", gemini_api_key="", clear_gemini_key=True,
+            providers=[{"id": "openai_compat@ollama",
+                        "values": {"base_url": "http://127.0.0.1:11434/v1",
+                                   "model": "lfm3-omni:latest"}}])
+        self.assertNotIn("gemini_api_key", cfg)
+        self.assertNotIn("gemini_api_key", self.read_settings())
+        self.assertEqual(cfg["providers"]["mode"], cm.PROVIDER_MODE_PIPELINE)
+        self.assertEqual(cfg["providers"]["pipeline"]["llm"], "openai_compat@ollama")
+
+
+class SetupSubmitHonoursAClearedKeyBox(unittest.TestCase):
+    """ui.py imports Qt, so the wiring is verified as source — the pattern
+    tests/test_gemini_api_version.py uses for its header scan."""
+
+    def test_on_setup_done_passes_the_clear_flag_for_an_empty_key(self):
+        src = Path(__file__).resolve().parent.parent.joinpath("ui.py") \
+            .read_text(encoding="utf-8")
+        region = src[src.index("def _on_setup_done"):][:3000]
+        self.assertIn("clear_gemini_key=not key", region)
+
 
 class ScreenProcessorUsesTheLockedSetter(WithATemporaryConfig):
     def test_saving_a_vision_key_keeps_the_other_settings(self):

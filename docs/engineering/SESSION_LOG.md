@@ -1,5 +1,35 @@
 # Session Log (Trimmed)
 
+## 2026-12-29 — clearing the Gemini key in setup actually clears it
+
+**Problem.** The owner's saved Gemini key was refused on Live (1007). He cleared
+the GEMINI LIVE box and submitted with Ollama added, expecting provider mode —
+but `_apply_first_run_answers` treats a blank key as "not typed" and never
+writes it, so the refused key stayed saved, the mode stayed "gemini", and every
+launch looped back into the same refusal. There was no way out of Gemini mode
+from the setup screen.
+
+**Done.** `apply_first_run(..., clear_gemini_key=True)` removes the saved key;
+the default (`False`) keeps the blank-preserves contract for every other
+caller. `ui.py` `_on_setup_done` passes it whenever the submitted box is empty
+— the box is prefilled with the saved key, so empty at submit is a deliberate
+clear, not an omission. With the key gone, the existing save logic selects
+pipeline mode and the first added provider as its LLM.
+
+**Evidence.** New tests in `tests/test_config_safety.py`: blank-preserves by
+default locked; clear removes the key, selects pipeline mode and sets
+`pipeline.llm`; source-scan wiring test for the `ui.py` flag.
+`test_config_safety` + `test_live_probe` + `test_gemini_api_version` pass
+locally (43 OK); lint ratchet vs `af89df7` clean (0 new findings).
+`test_bugfix_pass` skipped locally (no Qt libraries in the sandbox; the module
+skips by design) — CI runs it. NOT proven on owner hardware: voice in pipeline
+mode still needs a speech engine chosen in ENGINE & PROVIDERS (the app log
+says so in so many words); text on a provider works without it.
+
+**Next.** Owner merges, clears the box, INITIALISE → pipeline mode on Ollama
+for text. Still open if he wants Gemini Live back: the AQ. key's own DIAG
+verdict (REST accepted vs refused) — send-back of the 53-char DIAG lines.
+
 ## 2026-12-29 — Live key diagnostic probe (`core/live_probe.py`)
 
 **Problem.** The owner's Google `AQ.` Auth key is refused by the Live API with
