@@ -153,3 +153,58 @@ The fast gate also runs on every branch push. The full checks run on pull reques
 - A malformed or unsafe source inventory is a failure, not an empty test run.
 - Do not bypass a failure with **continue-on-error**, a false-positive filter, or a weaker assertion.
 - Review the exact commit SHA and workflow run. Do not treat an older green run as evidence for a later push.
+
+## Verification snapshot — 2026-12-29
+
+Evidence gathered for this snapshot (dated; proves those heads only):
+
+- Round-29 draft PR head (malformed-input hardening): verify run
+  [52520506754](https://github.com/tanushgargjanuary-bot/Ultron-Jarvis/actions/runs/52520506754)
+  — Linux suite, Windows suite and both browser proof jobs passed;
+  fast gate run 52520498328 passed.
+- Round-30 draft PR head (Groq transport retirement): verify run
+  [52525310774](https://github.com/tanushgargjanuary-bot/Ultron-Jarvis/actions/runs/52525310774)
+  — same four jobs passed; fast gate run 52525310884 passed.
+- Both are PR-head runs against `main` at `d34b426`, not post-merge
+  `main` runs; treat them as dated evidence for those heads.
+- Branch protection re-read attempted 2026-12-29 via the integration
+  identity: still HTTP 403 (as on 2026-11-11). The last successful
+  read (2026-11-20) reported `main` protected with the three required
+  checks (`fast offline gate`, `linux — suite and instruments`,
+  `windows — the machine the claims are about`), `enforcement_level:
+  non_admins`, and administrators exempt (`enforce_admins` false, read
+  2026-11-12). Unchanged-by-us; re-verify in GitHub settings if in
+  doubt.
+- Browser proof installs `playwright>=1.48,<2` and runs the bundled
+  headless Chromium (`playwright install --with-deps chromium`) —
+  the same Playwright library and Chromium engine the app's browser
+  action uses. Installed Chrome/Edge channel browsers are NOT
+  exercised; they remain owner-machine rows in
+  `docs/SUPPORT_MATRIX.md`.
+- Fresh-install coverage installs the real `requirements.txt`:
+  Windows matrix Python 3.11/3.12/3.13 and a Linux 3.12
+  full-install suite job (`install-check.yml`), every requirements
+  line checked by `scripts/check_install.py`.
+- Skip semantics: Qt/hardware-adjacent tests skip where the runner
+  lacks the device/display; a skip is reported as PARTIAL/SKIPPED by
+  the proof gate, never counted as a pass. Hosted instrument reports
+  remain non-blocking and are not hardware proof.
+
+## Coverage map (summary)
+
+Exact job wiring lives in the workflow files; the per-capability
+reading is `docs/SUPPORT_MATRIX.md`. Summary of what each lane proves:
+
+| Lane | Workflow | Proves | Does not prove |
+|---|---|---|---|
+| Fast branch gate | `fast-checks.yml` (3.12) | Parse/map integrity, lint ratchet, offline unit subset | Platform behaviour |
+| Full verify | `verify.yml` (3.12, Linux + Windows) | Full suite, stress, mutations, proof gate on hosted runners | Owner hardware, live providers, real desktop session |
+| Browser proof | `verify.yml` browser jobs | Playwright + bundled Chromium claim must be PROVEN | Installed Chrome/Edge channels |
+| Fresh install | `install-check.yml` | Real `requirements.txt` installs (Win 3.11–3.13, Linux 3.12 suite) | Runtime behaviour beyond import/suite on 3.12 |
+| Native/Rust | `rust.yml`, `native-build.yml`, verify native steps | Rust/sidecar build + tests | Target-PC runtime |
+
+**Documented gap (no new pipeline added):** no full-suite job runs
+Python 3.11 or 3.13 — those versions are covered by the fresh-install
+lane on Windows only. Recorded here rather than papered over with a
+new matrix workflow; closing it is a one-line `verify.yml` matrix
+change for the owner to approve.

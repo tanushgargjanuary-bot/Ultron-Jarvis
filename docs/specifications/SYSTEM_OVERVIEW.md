@@ -279,7 +279,7 @@ GitHub Actions:
 
 ## 8. Current limitations and unfinished work
 
-These limits matter. Do not advertise the product beyond them.
+These limits matter. Do not advertise the product beyond them. The canonical per-combination proof status is `docs/SUPPORT_MATRIX.md`; the sandbox and worker audits behind items 2–3 are `docs/SANDBOX_AUDIT.md` and `docs/WORKER_INVENTORY.md` (both 2026-12-29).
 
 1. **Provider failover (conversation path):** wired on 2026-11-12, pending merge, consent-first. `RoutedLLM.chat` walks the routing table's candidates: a rung that fails before it answers is rested (quota 5 min, gone-for-today, unavailable 30 min — the one-shot ladder's rests) and the next allowed rung answers; a rung that fails after words were spoken raises instead of switching. `main.py` registers every other configured LLM as a fallback rung (local first) and reads `paid_fallback_consent` / `data_fallback_consent` / `local_fallback_consent` from `config/api_keys.json`; a paid, data-sharing, or on-this-machine rung never answers without its flag, and an explicitly chosen local primary does not need one. Every cloud catalog row carries `shares_data: True` until the service's training policy is verified (fail-closed; `providers/llm_openai.py`). Provider failure text is URL/credential-scrubbed before it reaches the log (`core/routing_runtime.py` `_scrub`). Offline tests prove the logic; a live outage across real providers is still unproven (owner-machine evidence). One consent flag still covers all hosted accounts; there is no per-provider consent. PR #20.
 2. **Self-change security:** temporary rehearsal is not OS-level isolation; hostile candidate code can use the current user's permissions.

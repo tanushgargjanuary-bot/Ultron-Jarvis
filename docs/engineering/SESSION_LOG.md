@@ -1,5 +1,56 @@
 # Session Log (Trimmed)
 
+## 2026-12-29 — Truth-in-docs batch: support matrix (#159), CI coverage snapshot (#151), release-claim corrections (#156), sandbox audit (#153), worker inventory (#155)
+
+**Problem.** Five of the remaining audit issues, taken smallest-first
+as one batch. Their shared shape: claims and architecture statements
+that had outrun their evidence. README said "Autonomous AGI-like"
+without stating what was proven where; GATEKEEPERS/TEST_AUTOMATION
+snapshots were dated 2026-12-03; "sandboxed" rehearsal language
+needed measured limits behind it; no inventory existed of who owns
+every thread/task/timer/process or how each stops.
+
+**Done.** #159: new canonical docs/SUPPORT_MATRIX.md (OS x Python x
+capability, statuses CI-tested / hosted-limited / owner-machine /
+preview / unsupported, dated 2026-12-29 evidence, fail-early verified
+in run.sh + INSTALL) linked from README, SYSTEM_OVERVIEW §8 and
+docs/INDEX. #156: README claims narrowed (proof-status line,
+"autonomous" qualified as safety-gated Windows-desktop execution,
+Linux preview per feature); CHANGELOG gained a dated correction entry
+under Unreleased — history intact, nothing rewritten. #151: dated
+2026-12-29 snapshots added to GATEKEEPERS.md (top) and
+docs/TEST_AUTOMATION.md (end) with PR-head runs 52520506754/52525310774,
+branch-protection re-read still 403 for the integration (last good
+read 2026-11-20 recorded), browser-runtime equivalence checked
+(Playwright + bundled Chromium in CI vs installed channels
+owner-side), fresh-install lane verified against the real
+requirements.txt, and one documented gap (no full-suite job on
+Python 3.11/3.13) recorded instead of adding a second pipeline.
+#153: docs/SANDBOX_AUDIT.md — capability matrix measured on Linux:
+timeout kills the direct child and RLIMIT_AS works, but filesystem
+read/write outside the workspace, environment inheritance, loopback
+network and POSIX grandchild survival all escape today (Windows Job
+Object rows marked by-inspection); feeds #165. #155:
+docs/WORKER_INVENTORY.md — every task/thread/timer/executor/process
+with owner, shutdown trigger, deadline, error channel, side effects;
+gaps G1 (unowned fire-and-forget create_task sites), G2 (unjoined
+daemon threads), G3 (gateway timeout thread survival -> #148), G4
+(POSIX grandchild survival -> #165).
+
+**Evidence.** tests/test_sandbox.py gains SandboxIsolationTests
+(6 measured pins: 4 escapes, memory cap, grandchild survival) and
+tests/test_worker_lifecycle.py (5 tests: heartbeat bounded/idempotent
+stop incl. unreachable-supervisor start=False, hold() ownership and
+failure noting, SidecarFeed bounded terminate). Doc neighbours
+(test_readme, test_doc_references) pass with the new links.
+
+**Next.** Owner merges #186, #187, then this draft; the five issues
+close via the Issue Tidy action after merge. Remaining: #148 (gateway
+unknown-outcome semantics), #154 (dependency advisory check needs
+access beyond the sandbox), #143/#144 audits, the P0/P1 security set,
+#160-#174 programme items. AQ. Stage-2 diagnostics still await
+owner-run output — unchanged.
+
 ## 2026-12-29 — One confirmation, one execution (#179 receipts); policy drift pinned by tripwires (#176/#180)
 
 **Problem.** The remaining precise reports from today's AI reviews.

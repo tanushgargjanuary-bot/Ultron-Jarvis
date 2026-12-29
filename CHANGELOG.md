@@ -8,6 +8,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Release-claim corrections, 2026-12-29
+
+**What changed.** Current-facing claims were audited against code, tests and CI
+evidence (issue #156) and narrowed where they outran proof. `README.md` now carries a
+proof-status line, qualifies "autonomous" as safety-gated execution on the primary
+Windows desktop, and links the new canonical `docs/SUPPORT_MATRIX.md` (issue #159);
+`GATEKEEPERS.md` and `docs/TEST_AUTOMATION.md` gained a dated 2026-12-29 verification
+snapshot (issue #151) instead of relying on the 2026-12-03 snapshot alone;
+`docs/specifications/SYSTEM_OVERVIEW.md` §8 links the matrix and the new
+`docs/SANDBOX_AUDIT.md` / `docs/WORKER_INVENTORY.md` audits. Historical entries below
+are unchanged — this entry is the dated correction, not a rewrite.
+
+**Evidence.** PR-head verify runs 52520506754 and 52525310774 (Linux, Windows, both
+browser jobs green); branch-protection re-read still 403 for the integration identity
+(last successful read 2026-11-20, recorded in `docs/TEST_AUTOMATION.md`).
+
 ### ULTRON workers integration and documentation coherence pass, 2026-12-27
 
 **What changed.** The deterministic `ultron_workers` package (ring transport, computer-use tiers, local-model discovery, context budgeting, health checks, retry shapes, symbolic inference with the need policy), the metacog calibration bridge, paste-any-key provider detection and the math bug hunter are integrated with their test suites (36 files against 1.2.38). In the same pass the documents were made to match the tree: `docs/INDEX.md` now lists every guide (CHANGELOG, CONTRIBUTING, SECURITY and eleven more were missing); the broken links in `docs/specifications/SYSTEM_OVERVIEW.md` and `docs/engineering/PREVIOUS_HANDOVER.md` are repaired; the 82 machine-local links in `docs/ULTRON_INTEGRATION_CANDIDATES.md` are repository-relative now (two targets that no longer exist are plain text); `docs/DEEP-SCAN.md` is regenerated for the current tree; the two historical prompt files moved to `docs/engineering/prompts/` with root pointers kept; stale banners in `docs/CAPABILITY_AWARENESS.md` and `docs/PERFORMANCE.md` now say what is true; and the 1.2.37/1.2.38 note points at the record that exists. One sentence in the `scripts/deep_scan.py` report template named a test file that was consolidated away years of builds ago; it names `tests/test_suite_assistant.py` now. No other code was touched.

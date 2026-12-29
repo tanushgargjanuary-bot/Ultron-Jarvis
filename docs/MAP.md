@@ -20,7 +20,7 @@ edit the module docstring instead and run it again.
 | `audio_viseme.py` | 67 | PCM loudness and formant-based viseme extraction for the HUD avatar. | test_pillar4_capabilities |
 | `avatar.py` | 799 | Holographic AI head for the HUD centre — the thing that used to be a ring stack | test_expression, test_hud_fixes |
 | `avatar_mesh.py` | 357 | Human head mesh for the HUD avatar. | test_core_foundation |
-| `background_tasks.py` | 40 | core/background_tasks.py — keep a loop that lives as long as the process, and say how it ended. | test_background_loops |
+| `background_tasks.py` | 40 | core/background_tasks.py — keep a loop that lives as long as the process, and say how it ended. | test_background_loops, test_worker_lifecycle |
 | `bandit.py` | 289 | core/bandit.py — choosing between options you can only learn about by using. | test_bandit_weighted, test_suite_algorithms |
 | `boot_guard.py` | 368 | core/boot_guard.py — a change Ultron made to its own code has to survive a start, or it is put back. | test_boot_guard, test_native_claims, test_native_watch |
 | `branchbound.py` | 156 | core/branchbound.py — deciding whether to act, or to ask, by search. | test_suite_algorithms |
@@ -38,11 +38,11 @@ edit the module docstring instead and run it again.
 | `echo.py` | 289 | Telling the user's voice apart from our own coming back through the speakers. | test_bootstrap, test_boundary_guard, test_hybrid_ipc, test_live_probe, test_live_transport, test_setup_overlay_detect, test_workflow_hygiene |
 | `evolution_rubrics.py` | 99 | Dynamic rubric generation and multi-paradigm architecture tournament for Ultron. | test_evolution_rubrics |
 | `expression.py` | 293 | core/expression.py — what the face is feeling, as numbers. | test_expression, test_launchers, test_plugins_bundle, test_upstream_sync |
-| `failures.py` | 130 | Where a failure goes when nothing can be done about it. | test_background_loops, test_child_output, test_computer_capability, test_config_safety, test_crash, test_dispatch_smoke, test_file_controller_hardening, test_gemini_resilience, test_health_center, test_hybrid_ipc, test_installer, test_leaf_generations, test_memory_safety, test_native_watch, test_providers_panel_reports, test_self_change, test_suite_assistant, test_tool_contract, test_tool_gateway, test_triggers, test_tts_fallback, test_video_player, test_wake_word |
+| `failures.py` | 130 | Where a failure goes when nothing can be done about it. | test_background_loops, test_child_output, test_computer_capability, test_config_safety, test_crash, test_dispatch_smoke, test_file_controller_hardening, test_gemini_resilience, test_health_center, test_hybrid_ipc, test_installer, test_leaf_generations, test_memory_safety, test_native_watch, test_providers_panel_reports, test_self_change, test_suite_assistant, test_tool_contract, test_tool_gateway, test_triggers, test_tts_fallback, test_video_player, test_wake_word, test_worker_lifecycle |
 | `fuzzy.py` | 488 | core/fuzzy.py — matching what somebody said to what is actually installed. | test_fuzzy |
 | `gemini.py` | 1,024 | One place where the assistant's one-shot Gemini calls are made. | test_api_key_detect, test_gemini_api_version, test_gemini_local_auto_fallback, test_gemini_resilience, test_live_probe, test_local_fallback, test_routing_runtime, test_suite_assistant, test_suite_providers |
 | `github.py` | 202 | core/github.py — GitHub, natively, with the token kept where tokens belong. | test_boot_guard, test_dependency_policy, test_file_controller_hardening, test_hybrid_ipc, test_lint_ratchet, test_native_build_check, test_native_watch, test_pr_readiness, test_readme, test_removed_features, test_schedule_packs, test_self_change, test_suite_algorithms, test_suite_safety, test_supervisor_source, test_upstream_sync, test_web_platforms, test_workflow_hygiene |
-| `heartbeat.py` | 108 | core/heartbeat.py — Client-side heartbeat emitter for ULTRON. | test_dispatch_smoke, test_hybrid_ipc, test_native_build_check, test_native_watch |
+| `heartbeat.py` | 108 | core/heartbeat.py — Client-side heartbeat emitter for ULTRON. | test_dispatch_smoke, test_hybrid_ipc, test_native_build_check, test_native_watch, test_worker_lifecycle |
 | `hotkey.py` | 185 | Push-to-talk — hold a key, speak, release. | test_ui_ladder |
 | `identity.py` | 77 | core/identity.py — who this assistant is. | test_app_resolver, test_autonomy_upgrades, test_capability_guide, test_collect_install, test_file_controller_hardening, test_launchers, test_mcp_client, test_memory_safety, test_metacog_service, test_migrate_legacy, test_persona_switch_settings, test_process_watch, test_runtime_files_ignored, test_schedule_packs, test_session_memory_search, test_shipping, test_suite_algorithms, test_suite_assistant, test_suite_providers, test_ui_settings_writes, test_wallpaper_url |
 | `insights.py` | 280 | Consent-first, local preference insights. No model calls, recording or self-rewrites. | test_migrate_legacy, test_suite_algorithms, test_suite_assistant |
@@ -61,13 +61,13 @@ edit the module docstring instead and run it again.
 | `numerics.py` | 154 | core/numerics.py — the small amount of numerical mathematics this project needs. | test_suite_algorithms |
 | `orchestrator.py` | 1,363 | The second way to hold the conversation: speech in, a model, speech out. | test_core_foundation, test_native_claims |
 | `outcome.py` | 274 | core/outcome.py — what a tool tells the model when it is done. | test_action_audit, test_autonomy_upgrades, test_boot_guard, test_bugfix_pass, test_hybrid_ipc, test_memory_safety, test_metacog, test_metacog_service, test_tool_gateway, test_upstream_sync |
-| `paths.py` | 26 | core/paths.py — where Ultron keeps its own state, decided in one place. | test_applescript_quoting, test_ast_guardian_bypasses, test_bugfix_pass, test_crash, test_edge_cases, test_file_processor_safety, test_native_build_check, test_removed_features, test_updater, test_upstream_sync, test_wallpaper_url |
+| `paths.py` | 26 | core/paths.py — where Ultron keeps its own state, decided in one place. | test_applescript_quoting, test_ast_guardian_bypasses, test_bugfix_pass, test_crash, test_edge_cases, test_file_processor_safety, test_native_build_check, test_removed_features, test_updater, test_upstream_sync, test_wallpaper_url, test_worker_lifecycle |
 | `personas.py` | 96 | Assistant personas: behavior and face animation, independent of appearance. | test_personas |
 | `philosophy.py` | 399 | core/philosophy.py — the minds Ultron thinks with. | test_bootstrap, test_philosophy, test_policy_coverage |
 | `platform_support.py` | 175 | core/platform_support.py — what this particular machine can actually let the | test_core_foundation |
 | `platforms.py` | 134 | core/platforms.py — the other technical platforms, read-only and honest. | test_api_key_detect, test_applescript_quoting, test_web_platforms |
 | `plugin_loader.py` | 407 | Plugin discovery, validation, collision detection, and dispatch. | test_dispatch_smoke, test_fast_gate_groups, test_leaf_reload, test_plugins_bundle, test_provider_schema, test_suite_safety, test_tool_contract |
-| `policy.py` | 480 | core/policy.py — risk tiers that decide whether an action needs a human. | test_action_audit, test_architecture_boundaries, test_ast_guardian, test_ast_guardian_bypasses, test_boundary_guard, test_bugfix_pass, test_fast_gate_groups, test_gate_holds_input, test_leaf_reload, test_local_detector, test_mcp_client, test_mental, test_policy, test_policy_coverage, test_prompt_editor, test_prompt_gate, test_self_change, test_self_modify_gate, test_suite_assistant, test_suite_providers, test_suite_safety, test_tool_contract, test_update_releases, test_wallpaper_url |
+| `policy.py` | 480 | core/policy.py — risk tiers that decide whether an action needs a human. | test_action_audit, test_architecture_boundaries, test_ast_guardian, test_ast_guardian_bypasses, test_boundary_guard, test_bugfix_pass, test_fast_gate_groups, test_gate_holds_input, test_leaf_reload, test_local_detector, test_mcp_client, test_mental, test_policy, test_policy_coverage, test_prompt_editor, test_prompt_gate, test_sandbox, test_self_change, test_self_modify_gate, test_suite_assistant, test_suite_providers, test_suite_safety, test_tool_contract, test_update_releases, test_wallpaper_url |
 | `process_watch.py` | 519 | core/process_watch.py — supervising the jobs Ultron did not start. | test_process_watch, test_sidecar |
 | `prompt_store.py` | 409 | The system prompt, as a thing the owner can read and the assistant can edit. | test_prompt_editor, test_prompt_gate |
 | `reconnect_policy.py` | 152 | core/reconnect_policy.py — why the session dropped, and what to do about it. | test_api_key_detect, test_suite_providers |
@@ -78,7 +78,7 @@ edit the module docstring instead and run it again.
 | `secret_store.py` | 136 | Reversible secret protection for ULTRON configuration stores. | test_architecture_boundaries, test_secret_store |
 | `self_change.py` | 735 | core/self_change.py — Ultron changing its own body, one shown step at a time. | test_boot_guard, test_boundary_guard, test_crash, test_health_center, test_policy_coverage, test_runtime_files_ignored, test_self_change, test_self_modify_gate, test_shipping, test_upstream_sync |
 | `selfimprove.py` | 408 | core/selfimprove.py — self-improvement that has to prove itself first. | test_selfimprove |
-| `sidecar.py` | 209 | core/sidecar.py — the compiled supervisor, seen from the Python side. | test_atspi_sidecar, test_child_output, test_process_watch, test_proof_gate, test_routing_runtime, test_sidecar, test_suite_assistant |
+| `sidecar.py` | 209 | core/sidecar.py — the compiled supervisor, seen from the Python side. | test_atspi_sidecar, test_child_output, test_process_watch, test_proof_gate, test_routing_runtime, test_sidecar, test_suite_assistant, test_worker_lifecycle |
 | `situation.py` | 528 | core/situation.py - what is already on this machine, read as data. | test_process_watch, test_situation |
 | `skill_docs.py` | 161 | core/skill_docs.py - the written skills under `skills/`, made readable. | test_skill_docs |
 | `stt.py` | 93 | Speech-to-Text engines for MARK XL. | test_local_fallback, test_proof_gate, test_routing_runtime |
@@ -271,7 +271,7 @@ edit the module docstring instead and run it again.
 | `verify_display.py` | 162 | Does the window actually draw? Render it and look at the pixels. | test_suite_algorithms |
 | `verify_windows.py` | 386 | What only real Windows can answer, asked on real Windows. | test_suite_algorithms, test_ui_bridge |
 
-## `tests/` — 162 modules, 43,037 lines
+## `tests/` — 163 modules, 43,243 lines
 
 | Module | Lines | What it is | Test |
 |---|---|---|---|
@@ -389,7 +389,7 @@ edit the module docstring instead and run it again.
 | `test_routing.py` | 434 | Offline tests for provider routing and voice switching (core/routing.py). | — |
 | `test_routing_runtime.py` | 609 | Tests for provider routing at run time. | — |
 | `test_runtime_files_ignored.py` | 213 | Every file the app can leave in the project folder is ignored by git, or this fails. | — |
-| `test_sandbox.py` | 28 | Tests for core/sandbox.py — Windows Job Objects and POSIX rlimit containment. | — |
+| `test_sandbox.py` | 119 | Tests for core/sandbox.py — Windows Job Objects and POSIX rlimit containment. | — |
 | `test_schedule_packs.py` | 354 | tests/test_schedule_packs.py — the queue, the packs, and the GitHub reminders. | test_schedule_packs |
 | `test_scroll_units.py` | 92 | `actions/computer_control.py` `_scroll`: "scroll down 3" is three wheel notches on every system. | — |
 | `test_secret_store.py` | 41 | Tests for core/secret_store.py — reversible Windows DPAPI secret protection. | — |
@@ -436,5 +436,6 @@ edit the module docstring instead and run it again.
 | `test_wallpaper_url.py` | 454 | `desktop_control wallpaper_url` downloads a picture from the public web, and only that. | — |
 | `test_web_platforms.py` | 325 | tests/test_web_platforms.py — the web layer, with no network in the room. | test_web_platforms |
 | `test_web_read.py` | 80 | The page reader refuses unsafe targets and extracts only bounded public text. | — |
+| `test_worker_lifecycle.py` | 115 | Issue #155: representative workers stop boundedly and idempotently. | — |
 | `test_workflow_hygiene.py` | 165 | The workflows: a gate that cannot fail is not a gate, and a job gets only the access it needs. | test_upstream_sync |
 

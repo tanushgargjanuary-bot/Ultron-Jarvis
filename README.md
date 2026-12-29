@@ -1,6 +1,10 @@
 > **What this is:** A local-first, voice-capable desktop assistant for Windows with screen perception and safety-gated tool execution.
 > **Who it's for:** Power users and developers experimenting with an autonomous desktop assistant and multi-provider voice pipeline.
 > **Status:** Active preview — 2026-12-27
+> **Proof status:** What is proven, preview, or owner-machine-only is stated per
+> capability in the [support matrix](docs/SUPPORT_MATRIX.md). "Autonomous" below
+> means safety-gated tool execution on the primary Windows desktop — every
+> mutating action asks first — not unattended whole-machine operation.
 
 ---
 
@@ -68,7 +72,7 @@ Ultron is not a toy wrapper around an API. It is an agentic personal intelligenc
 ```
 
 - 🎙️ **Streaming Real-Time Voice Conversation:** Low-latency conversational loop with Gemini Live, plus local fallbacks — Whisper speech-to-text and Piper/system text-to-speech.
-- 🖥️ **Autonomous Computer Control:** Native window automation, file controller with automatic atomic backups, shell executions, and visual screen inspection.
+- 🖥️ **Autonomous Computer Control:** Native window automation, file controller with automatic atomic backups, shell executions, and visual screen inspection. Windows is the primary platform; Linux paths are preview per feature (see the [support matrix](docs/SUPPORT_MATRIX.md)).
 - 🌐 **Deep Web & Search Integration:** Safe, bounded public web scraping and synthesis adhering strictly to `robots.txt` boundaries and public access rules.
 - 🛡️ **Guarded 5-Stage Self-Change:** Ultron can propose, rehearse, verify, and confirm modifications to its own non-referee codebase with strict rollback capabilities.
 - 🧠 **Dual-Tier Memory System:** Persistent session memory and structured long-term user facts isolated locally on your disk.
@@ -79,7 +83,7 @@ Ultron is not a toy wrapper around an API. It is an agentic personal intelligenc
 
 ## 🚀 Quick Start Guide
 
-Ultron is developed for a local desktop and is most fully exercised on Windows. Check [Installation and troubleshooting](docs/INSTALL.md) for the supported Python version, dependencies, and launch options.
+Ultron is developed for a local desktop and is most fully exercised on Windows. Check [Installation and troubleshooting](docs/INSTALL.md) for the supported Python version, dependencies, and launch options. The [support matrix](docs/SUPPORT_MATRIX.md) states which combinations are CI-proven and which still need the owner's PC (issue #6).
 
 ### 1. Clone the Repository
 ```bash

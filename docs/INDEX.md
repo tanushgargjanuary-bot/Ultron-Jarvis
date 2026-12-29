@@ -25,6 +25,9 @@ Ultron's source is split by responsibility. This page groups guides by task; the
 | [`../ARCHITECTURE.md`](../ARCHITECTURE.md) | Developers | System layers, one request end-to-end, and extension points |
 | [`../DECISIONS.md`](../DECISIONS.md) | Anyone proposing a change | Owner decisions and where they are enforced |
 | [`../GATEKEEPERS.md`](../GATEKEEPERS.md) | Anyone making a claim | What is proven, partial, missing, or machine-dependent |
+| [`SUPPORT_MATRIX.md`](SUPPORT_MATRIX.md) | Anyone saying "runs on X" | OS × Python × capability proof status (issue #159) |
+| [`SANDBOX_AUDIT.md`](SANDBOX_AUDIT.md) | Anyone saying "sandboxed" | What resource limits do and do not isolate (issue #153) |
+| [`WORKER_INVENTORY.md`](WORKER_INVENTORY.md) | Anyone stopping the app | Every worker's owner and shutdown proof (issue #155) |
 | [`../CHANGELOG.md`](../CHANGELOG.md) | Everyone | Release history and notable changes by build |
 | [`../CONTRIBUTING.md`](../CONTRIBUTING.md) | Contributors | How to propose and land a change |
 | [`../SECURITY.md`](../SECURITY.md) | Anyone | How to report a security problem responsibly |

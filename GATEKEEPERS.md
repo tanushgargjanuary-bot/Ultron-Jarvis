@@ -1,5 +1,47 @@
 # GATEKEEPERS — what is actually between us and a working Ultron
 
+## Current verification snapshot — 2026-12-29
+
+Evidence gathered for this snapshot (dated; proves those heads only):
+
+- Round-29 draft PR head (malformed-input hardening): verify run
+  [52520506754](https://github.com/tanushgargjanuary-bot/Ultron-Jarvis/actions/runs/52520506754)
+  — Linux suite, Windows suite and both browser proof jobs passed;
+  fast gate run 52520498328 passed.
+- Round-30 draft PR head (Groq transport retirement): verify run
+  [52525310774](https://github.com/tanushgargjanuary-bot/Ultron-Jarvis/actions/runs/52525310774)
+  — same four jobs passed; fast gate run 52525310884 passed.
+- Both are PR-head runs against `main` at `d34b426`, not post-merge
+  `main` runs; treat them as dated evidence for those heads.
+- Branch protection re-read attempted 2026-12-29 via the integration
+  identity: still HTTP 403 (as on 2026-11-11). The last successful
+  read (2026-11-20) reported `main` protected with the three required
+  checks (`fast offline gate`, `linux — suite and instruments`,
+  `windows — the machine the claims are about`), `enforcement_level:
+  non_admins`, and administrators exempt (`enforce_admins` false, read
+  2026-11-12). Unchanged-by-us; re-verify in GitHub settings if in
+  doubt.
+- Browser proof installs `playwright>=1.48,<2` and runs the bundled
+  headless Chromium (`playwright install --with-deps chromium`) —
+  the same Playwright library and Chromium engine the app's browser
+  action uses. Installed Chrome/Edge channel browsers are NOT
+  exercised; they remain owner-machine rows in
+  `docs/SUPPORT_MATRIX.md`.
+- Fresh-install coverage installs the real `requirements.txt`:
+  Windows matrix Python 3.11/3.12/3.13 and a Linux 3.12
+  full-install suite job (`install-check.yml`), every requirements
+  line checked by `scripts/check_install.py`.
+- Skip semantics: Qt/hardware-adjacent tests skip where the runner
+  lacks the device/display; a skip is reported as PARTIAL/SKIPPED by
+  the proof gate, never counted as a pass. Hosted instrument reports
+  remain non-blocking and are not hardware proof.
+
+Owner-machine rows (microphone, speaker, camera, display, desktop
+session, installed browsers, live provider keys incl. the AQ. key
+handshake) remain unproven until issue #6 runs on the target PC.
+PARTIAL/SKIPPED is not a pass. The snapshots below are retained as
+dated history.
+
 ## Current hosted verification — 2026-12-03
 
 PR #76 is merged at `0f5e4486df1ff8cb14c23ca98f8d30a5316e3a44`. Final PR-head full run [47134907854](https://github.com/tanushgargjanuary-bot/ULTRON---AGI-like-JARVIS/actions/runs/47134907854) passed on both platforms: 3,162 tests, 1,000 stress scenarios and 15 targeted mutations per platform. Linux proof gate: 24 PROVEN / 13 PARTIAL. Windows: 28 PROVEN / 9 PARTIAL.
