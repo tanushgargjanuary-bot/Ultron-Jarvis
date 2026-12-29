@@ -42,6 +42,11 @@ CHANGED 2026-12-29 — approval receipts, one confirmation one execution (#179)
     digest and carries it on the frozen call object to the handler.
     computer_settings restart/shutdown/toggle_wifi consume it instead of
     parking a second banner; without a receipt they keep their own gate.
+
+CHANGED 2026-12-29 — malformed arguments refuse closed (#147)
+    A non-mapping argument payload, a non-string action on file_processor,
+    or arguments that cannot be frozen for approval are refused in words
+    instead of slipping the boundary guard or raising out of dispatch.
 """
 
 from __future__ import annotations
@@ -147,6 +152,12 @@ def _resolved_destination(raw: str) -> Path:
 
 def _fp_guard(args) -> str | None:
     action = _action_of(args)
+    raw_action = args.get("action")
+    if raw_action is not None and not isinstance(raw_action, str):
+        # A malformed action must never ride the missing-source pass
+        # below into a routine allow (issue #147).
+        return ("malformed file_processor action "
+                "— owner confirmation required")
     if action in _FP_EXECUTE:
         return f"'{action}' executes a script — owner confirmation required"
     if action in _FP_READ:
@@ -191,6 +202,8 @@ def _copy_guard(args) -> str | None:
 
 def _boundary_guard(name, args) -> str | None:
     """A confirmation reason the policy fallback would miss, else None."""
+    if args is not None and not isinstance(args, dict):
+        return "malformed tool arguments — owner confirmation required"
     if name == "file_processor":
         return _fp_guard(args)
     if name == "desktop_control":
@@ -316,9 +329,19 @@ async def dispatch(fc, handler, player, response_factory):
     # not change what the user approved. A simple namespace fits both engines.
     from types import SimpleNamespace
 
-    frozen = SimpleNamespace(
-        id=fc.id, name=name, args=json.loads(json.dumps(dict(fc.args or {})))
-    )
+    try:
+        frozen_args = json.loads(json.dumps(dict(fc.args or {})))
+    except Exception:                                         # noqa: BLE001
+        # Malformed arguments (issue #147) refuse in words instead of
+        # raising out of dispatch: nothing executed, nothing approvable.
+        return response_factory(
+            id=fc.id,
+            name=name,
+            response={
+                "result": "Arguments could not be frozen for approval. "
+                          "Nothing executed."},
+        )
+    frozen = SimpleNamespace(id=fc.id, name=name, args=frozen_args)
     detail = json.dumps(frozen.args, ensure_ascii=False, indent=2)
     if len(detail.encode("utf-8")) > 65536:
         return response_factory(
