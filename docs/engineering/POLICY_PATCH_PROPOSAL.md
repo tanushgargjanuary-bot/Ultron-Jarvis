@@ -232,3 +232,16 @@ writes found except where noted). Proposed:
    on the exact head; only then close #178 and #177.
 4. Rollback: the self-change revert entry, or `git revert -m 1` of the
    merge commit.
+
+## Held: #145 whole-tool exemptions (custom_jarvis, system_prompt)
+
+Evaluated 2026-12-29 and deliberately NOT changed. Both tools skip
+the tier tables via `policy.BYPASS_TOOLS`, and their compensating
+gates are now behaviourally proven (`tests/test_exemption_gates.py`):
+every planner mutation passes `service.approve` -> the confirm
+panel, and every prompt change passes stage -> owner press with a
+re-digest. Removing the bypass would double-banner every call
+(panel decision first, policy banner second) without adding a
+check that does not already exist. Revisit only if either internal
+gate changes; if that happens, classify both tools GUARDED here
+and let the internal gates stay as the second layer.

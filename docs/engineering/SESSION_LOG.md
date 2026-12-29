@@ -1,5 +1,62 @@
 # Session Log (Trimmed)
 
+## 2026-12-29 — Malformed tool calls refuse closed (#147); whole-tool exemptions proven at their own gates (#145); tracked logs carry no secret shapes (#158)
+
+**Problem.** Three more AI-filed reviews. #147: policy.decide converts
+exceptions into guarded denials, but the layer around it was unproven —
+and one hole was live: a non-string file_processor action (5, ["run"],
+{...}) missed the boundary guard's execute list and rode its
+missing-source pass into a routine allow; with main's upload fill-in the
+handler's unknown-action path could then run unconfirmed. Non-mapping
+arguments were denied only by accident (guard AttributeError), and a
+guarded call whose arguments cannot be JSON-frozen raised out of dispatch
+instead of refusing in words. #145: custom_jarvis and system_prompt skip
+the tier tables via policy.BYPASS_TOOLS on the claim that each carries its
+own gate — comments are not proof. #158: log.txt is tracked by design and
+needed a finding to stand on, not a suspicion.
+
+**Done.** #147 at the unprotected boundary (core/custom_gate.py, no
+protected file touched): the guard refuses non-mapping arguments and a
+non-string action on file_processor in words; dispatch catches the freeze
+failure and returns the refusal — every malformed shape executes nothing
+and prompts for nothing it cannot freeze. tests/test_policy_malformed.py:
+18 denied shapes (unknown/unicode/None tool names, int/list/dict/bytes
+actions, list/str args, hostile mapping), decide-never-raises, known-good
+tiers pinned, and a tripwire that no runtime authorization path reads
+policy.classify (only actions/reasoning.py's informational query does;
+nothing executes on it). #145 (tests/test_exemption_gates.py):
+ControlledRegistry blocks every mutation and unknown name without an
+approving callback — in preview and when cancelled — and runs once when
+approved; service.approve refuses with no player, refuses while a banner
+is pending, and is decided only by its test override; a forged
+channel=panel first confirmation on system_prompt applies nothing and
+still needs the button press. The reachable operation inventory under
+the exemption is the planner's internal tool registry (read-only set
+{read_file, list_dir, find_files, get_active_window, take_screenshot,
+background_status, web_search, fetch_web_page}, everything else through
+service.approve -> confirm panel) and prompt_editor's two-stage
+stage/confirm where the panel re-digests the proposal before applying.
+Narrowing BYPASS_TOOLS itself stays an owner decision recorded in the
+proposal file; behavior and UX are unchanged either way today. #158
+(tests/test_tracked_log_secrets.py): log.txt, CHANGELOG.md and
+SESSION_LOG.md are clean under the crash reporter's own redactor;
+runtime logs/ is git-ignored; nine synthetic dummy shapes (API key, AQ.
+shape, ghp_/pat_, sk-, Bearer, api_key JSON, password=, x-goog-api-key
+header) all scrub to <removed>. Classification of the original findings:
+false positives — log.txt is the intentional tracked build record and
+carries only MARK lines; no real secret was found anywhere and none is
+reproduced here.
+
+**Evidence.** New suites test_policy_malformed (13 tests),
+test_exemption_gates (13), test_tracked_log_secrets (3) plus neighbours
+(prompt gate, self-modify gate, boundary guard): 89 tests OK locally
+(Qt-dependent subtests skip off-Windows, run in CI); fast_verify 12/12;
+lint ratchet clean vs the round-28 merge.
+
+**Next.** Owner merges this round's draft. #145's exemption question is
+the owner's call in POLICY_PATCH_PROPOSAL.md ("held" note). AQ.
+Stage-2 diagnostics still await owner-run output — unchanged.
+
 ## 2026-12-29 — One confirmation, one execution (#179 receipts); policy drift pinned by tripwires (#176/#180)
 
 **Problem.** The remaining precise reports from today's AI reviews.
