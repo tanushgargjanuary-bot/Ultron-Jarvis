@@ -28,6 +28,7 @@ microphone or text
    → tool call named by the model
    → core/tool_catalog.py    is this a real tool?
    → core/policy.py          which tier, and does it need a human?
+   → core/custom_gate.py     boundary guard + freeze-and-confirm (both engines)
    → ControlledRegistry      workspace confinement, backups, evidence
    → the tool                a plugin, a bridge, an action, or a custom tool
    → EvidenceEngine          did it actually happen? read it back

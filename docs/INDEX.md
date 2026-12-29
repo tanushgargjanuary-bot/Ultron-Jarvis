@@ -104,6 +104,7 @@ Ultron's source is split by responsibility. This page groups guides by task; the
 | [`../log.txt`](../log.txt) | Append-only build and investigation log |
 | [`engineering/HISTORICAL_JOURNEY.md`](engineering/HISTORICAL_JOURNEY.md) | Owner-facing project journey, including defects and corrections |
 | [`engineering/SESSION_LOG.md`](engineering/SESSION_LOG.md) | Dated task and handoff notes |
+| [`engineering/POLICY_PATCH_PROPOSAL.md`](engineering/POLICY_PATCH_PROPOSAL.md) | Owner-review proposal for the protected `core/policy.py` correction (#178/#177); not yet applied |
 | [`MAINTAINERS.md`](MAINTAINERS.md) | Owner's recorded preferences and unresolved prompts |
 | [`engineering/PREVIOUS_HANDOVER.md`](engineering/PREVIOUS_HANDOVER.md) | Superseded older handover, preserved as history |
 | [`audits/reload-review-follow-up.md`](audits/reload-review-follow-up.md) | Follow-up notes to the module-reload review audit |

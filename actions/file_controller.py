@@ -134,6 +134,8 @@ _SENSITIVE_DIR_PARTS = (
     "appdata/roaming/microsoft/credentials", "appdata/roaming/microsoft/protect",
     "appdata/local/microsoft/credentials", "appdata/roaming/github cli",
     "appdata/roaming/rclone", "appdata/roaming/thunderbird",
+    # Windows persistence: copying into Startup plants a new login item
+    "appdata/roaming/microsoft/windows/start menu/programs/startup",
     # browser profiles: saved logins, cookies, tokens
     "google/chrome/user data", "microsoft/edge/user data",
     "bravesoftware/brave-browser/user data", "vivaldi/user data",
