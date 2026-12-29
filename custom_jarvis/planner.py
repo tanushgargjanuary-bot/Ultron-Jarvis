@@ -703,6 +703,29 @@ class AutonomousPlanner:
                     record(f"[!] User action required: {tool_res.error}")
                     break
 
+                # Outcome-unknown (timeout) failures must not be retried blindly:
+                # the original side effect may still be running (issue #148).
+                _unknown = bool(tool_res.metadata.get("outcome_unknown")) or (
+                    str(tool_res.metadata.get("error_code", "")).upper() == "TIMEOUT")
+                _readonly = False
+                _is_ro = getattr(self.tool_registry, "is_read_only", None)
+                if callable(_is_ro):
+                    try:
+                        _readonly = bool(_is_ro(step.tool_name))
+                    except Exception:               # noqa: BLE001 - fail closed
+                        _readonly = False
+                if _unknown and not _readonly:
+                    step.status = StepStatus.FAILED
+                    overall_success = False
+                    if self.on_step_completed:
+                        self.on_step_completed(step, tool_res)
+                    record(
+                        f"[!] Step {step.step_id} outcome is unknown after a timeout; "
+                        "not retrying a non-idempotent tool. Reconcile the external "
+                        "state before trying again."
+                    )
+                    break
+
                 max_allowed = max(1, step.max_attempts or config.MAX_RETRIES_PER_STEP)
                 if step.attempts >= max_allowed:
                     step.status = StepStatus.FAILED

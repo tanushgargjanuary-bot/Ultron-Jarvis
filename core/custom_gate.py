@@ -42,6 +42,16 @@ CHANGED 2026-12-29 — approval receipts, one confirmation one execution (#179)
     digest and carries it on the frozen call object to the handler.
     computer_settings restart/shutdown/toggle_wifi consume it instead of
     parking a second banner; without a receipt they keep their own gate.
+
+CHANGED 2026-12-29 — task-bound sensor grants (#146)
+    policy.grant("sensor", ...) is process-global: one grant opened every
+    sensor tool for every task. A SENSOR allowance from policy is now
+    necessary but not sufficient at this gate — execution also needs a
+    (task_id, tool) grant record (grant_sensor_task), else the call parks
+    behind the usual per-call confirmation. Production behaviour is
+    unchanged (nothing called policy.grant); the latent cross-task
+    bypass is closed. task_id travels on the app-built call object,
+    never in model arguments.
 """
 
 from __future__ import annotations
@@ -200,8 +210,13 @@ def _boundary_guard(name, args) -> str | None:
     return None
 
 
-def _decide(name, args):
-    """policy.decide, hardened by the boundary guard above. Fails closed."""
+def _decide(name, args, task_id=None):
+    """policy.decide, hardened by the boundary guard above. Fails closed.
+
+    A SENSOR allowance also needs a task-bound grant record (issue #146):
+    policy's process-global grant alone never authorises sensor access
+    at this gate.
+    """
     try:
         reason = _boundary_guard(name, args)
     except Exception as exc:  # a guard crash must never become an allow
@@ -212,7 +227,25 @@ def _decide(name, args):
         )
     if reason is not None:
         return policy.Decision(policy.Tier.GUARDED, False, reason)
-    return policy.decide(name, args)
+    decision = policy.decide(name, args)
+    if decision.tier is policy.Tier.SENSOR:
+        if _sensor_task_grant_valid(task_id, name):
+            # The task-bound record substitutes for policy's missing
+            # global grant (and overrides its presence): this task, this
+            # tool, briefly. A GUARDED verdict from the boundary guard
+            # above still wins — this only runs on a SENSOR decision.
+            return policy.Decision(
+                policy.Tier.SENSOR, True,
+                "task-bound sensor grant (issue #146)",
+            )
+        if decision.allow:
+            # Policy allowed only via the process-global grant: not
+            # sufficient at this gate. Park for per-call confirmation.
+            return policy.Decision(
+                policy.Tier.SENSOR, False,
+                "sensor access needs a task-bound grant or per-call confirmation",
+            )
+    return decision
 
 
 
@@ -270,6 +303,50 @@ def consume_receipt(token, name, args) -> bool:
             and digest == _receipt_digest(name, args))
 
 
+# Task-bound sensor grants (issue #146) -----------------------------------
+# core/policy.py's grants are a process-global scope -> expiry map: one
+# grant("sensor", ...) opens every sensor tool for every task. Records
+# here are bound to (task_id, tool), issued only by app code that
+# already holds the owner's consent for that task, and expire/revoke
+# independently per task. task_id is read from the app-built call
+# object, never from model-controlled arguments.
+_SENSOR_GRANTS: dict[tuple[str, str], float] = {}
+_SENSOR_GRANTS_LOCK = threading.Lock()
+
+
+def grant_sensor_task(task_id: str, tool: str, seconds: float = 600.0) -> None:
+    """Pre-authorise one sensor tool for one task, briefly (issue #146)."""
+    if not task_id or not tool:
+        return
+    with _SENSOR_GRANTS_LOCK:
+        _SENSOR_GRANTS[(str(task_id), str(tool))] = (
+            time.monotonic() + max(0.0, float(seconds)))
+
+
+def revoke_sensor_task(task_id: str, tool: str | None = None) -> None:
+    """Revoke one task's sensor grant(s); call when the task ends."""
+    with _SENSOR_GRANTS_LOCK:
+        if tool is not None:
+            _SENSOR_GRANTS.pop((str(task_id), str(tool)), None)
+        else:
+            for key in [k for k in _SENSOR_GRANTS if k[0] == str(task_id)]:
+                _SENSOR_GRANTS.pop(key, None)
+
+
+def _sensor_task_grant_valid(task_id, tool) -> bool:
+    if not task_id or not tool:
+        return False
+    now = time.monotonic()
+    with _SENSOR_GRANTS_LOCK:
+        expiry = _SENSOR_GRANTS.get((str(task_id), str(tool)))
+        if expiry is None:
+            return False
+        if expiry <= now:
+            _SENSOR_GRANTS.pop((str(task_id), str(tool)), None)
+            return False
+        return True
+
+
 async def dispatch(fc, handler, player, response_factory):
     """Decide what to do with one tool call from the model, and return the response to send back.
 
@@ -282,7 +359,8 @@ async def dispatch(fc, handler, player, response_factory):
     second limit) and shows the result.
     """
     name = fc.name
-    decision = _decide(name, getattr(fc, "args", None))
+    decision = _decide(name, getattr(fc, "args", None),
+                       getattr(fc, "task_id", None))
 
     if decision.allow:
         waiting = confirm.pending_title()
@@ -359,13 +437,13 @@ async def dispatch_batch(calls, handler, player, response_factory):
     """
     call_list = list(calls or [])
     batch_needs_confirm = any(
-        not _decide(fc.name, getattr(fc, "args", None)).allow
+        not _decide(fc.name, getattr(fc, "args", None), getattr(fc, "task_id", None)).allow
         for fc in call_list
     )
 
     responses = []
     for fc in call_list:
-        decision = _decide(fc.name, getattr(fc, "args", None))
+        decision = _decide(fc.name, getattr(fc, "args", None), getattr(fc, "task_id", None))
         if batch_needs_confirm and decision.allow and decision.tier is not policy.Tier.OBSERVE:
             responses.append(
                 response_factory(
