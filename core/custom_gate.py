@@ -26,12 +26,23 @@ CHANGED 2026-11-21 — nothing but a read runs while the owner is being asked so
     the owner has answered. Not covered: a call sent in the same message as the call that raised the
     banner (it is dispatched before the banner exists), and anything that does not come through
     `dispatch` below.
+
+CHANGED 2026-12-29 — boundary guard for the policy table-fallback hole (#178/#177)
+    core/policy.py is protected (AGENTS.md) and must not be edited directly; its
+    missing-action fallback allowed file_processor `run` and save actions, and
+    desktop_control clean/organize, with no confirmation, and file_controller
+    copy to any destination. `_decide` below closes that at this shared boundary
+    (both engines dispatch through here) by upgrading those calls to the same
+    freeze-and-confirm flow guarded calls already use. It never loosens a policy
+    verdict. The central policy correction is proposed for owner review in
+    docs/engineering/POLICY_PATCH_PROPOSAL.md.
 """
 
 from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 
 from core import confirm, display_text, policy
 from core import undo as undo_mod
@@ -39,6 +50,161 @@ from core import undo as undo_mod
 # Only explicitly named observational tools bypass a confirmation. Kept for the
 # callers that still import it; `policy` is the authority now.
 READ_ONLY = policy.OBSERVE_TOOLS
+
+
+# ---------------------------------------------------------------------------
+# Boundary guard (issues #178 and #177)
+#
+# core/policy.py is a protected referee file (AGENTS.md): agents must never
+# write it directly, so the hole in its action-table fallback is closed here
+# instead. Both voice engines reach native tools only through this module
+# (main.py `_execute_tool` and the Live handler both dispatch via
+# dispatch/dispatch_batch with `_execute_tool_approved` as the handler), so
+# upgrading a call here upgrades it on every conversational route. The guard
+# can only turn an allow into a confirmation; it never loosens a verdict
+# from core.policy, and confirmed calls reuse the freeze-and-confirm flow
+# below — no second approval system. The matching central correction to
+# core/policy.py is prepared for owner review in
+# docs/engineering/POLICY_PATCH_PROPOSAL.md (via core/self_change.py); until
+# the owner applies it, policy.decide alone still shows the old verdict.
+# ---------------------------------------------------------------------------
+
+_FP_EXECUTE = frozenset({"run"})
+_FP_READ = frozenset({
+    "info", "word_count", "stats", "validate", "list",
+    "explain", "review", "test",
+})
+_FP_SAVE = frozenset({
+    "resize", "compress", "convert", "to_word", "to_csv", "to_excel",
+    "to_json", "filter", "sort", "format", "trim", "extract_audio",
+    "extract_frame", "extract",
+})
+_FP_SAVE_UNLESS_OFF = frozenset({
+    "describe", "ocr", "analyze", "read", "summarize", "summarise",
+    "reformat", "translate_hint", "to_bullet", "transcribe",
+    "fix", "optimize", "document",
+})
+_FP_SAVE_CLASS = _FP_SAVE | _FP_SAVE_UNLESS_OFF | {""}
+_DESKTOP_PASS = frozenset({
+    "wallpaper", "current_wallpaper", "list", "stats",
+})
+
+
+def _action_of(args) -> str:
+    return str((args or {}).get("action") or "").strip().lower()
+
+
+def _inside_workspace(raw) -> bool:
+    """True when a path resolves inside an owner-approved workspace root."""
+    try:
+        candidate = Path(str(raw)).expanduser().resolve()
+    except (OSError, RuntimeError, ValueError):
+        return False
+    for root in policy.workspace_roots():
+        try:
+            candidate.relative_to(root)
+        except ValueError:
+            continue
+        return True
+    return False
+
+
+_COPY_SHORTCUTS = {
+    "desktop": "Desktop", "downloads": "Downloads",
+    "documents": "Documents", "pictures": "Pictures",
+    "music": "Music", "videos": "Videos",
+}
+
+
+def _resolved_destination(raw: str) -> Path:
+    """Resolve a copy destination the way the file controller will.
+
+    The controller understands shortcuts such as "desktop/notes"; resolving
+    the raw string here would quietly point at the process folder instead.
+    Only the first-segment shortcut expansion is mirrored (the safety
+    kernel may not import actions — test_architecture_boundaries); the
+    handler stays authoritative, and a redirected-folder miss here errs
+    toward requiring confirmation, never toward waving a copy through.
+    """
+    parts = [seg for seg in raw.replace("\\", "/").split("/")
+             if seg not in ("", ".")]
+    if parts and parts[0].lower() == "home":
+        return Path.home().joinpath(*parts[1:])
+    if parts and parts[0].lower() in _COPY_SHORTCUTS:
+        folder = Path.home() / _COPY_SHORTCUTS[parts[0].lower()]
+        return folder.joinpath(*parts[1:])
+    return Path(raw).expanduser()
+
+
+def _fp_guard(args) -> str | None:
+    action = _action_of(args)
+    if action in _FP_EXECUTE:
+        return f"'{action}' executes a script — owner confirmation required"
+    if action in _FP_READ:
+        return None
+    source = str(args.get("file_path") or args.get("path") or "")
+    if not source.strip():
+        return None  # the handler refuses a missing path; nothing to gate
+    if action in _FP_SAVE_UNLESS_OFF and "save" in args and not args.get("save"):
+        return None  # with save off these handlers only return text
+    if action == "extract_text" and Path(source).suffix.lower() in (".txt", ".md"):
+        return None  # extracting a plain-text file just returns its content
+    if action not in _FP_SAVE_CLASS and action != "extract_text":
+        return (f"unclassified file_processor action '{action}' "
+                "— owner confirmation required")
+    if _inside_workspace(source):
+        return None  # output lands beside the source, inside approved roots
+    label = action or "auto"
+    return (f"'{label}' writes files outside the approved workspace "
+            "— owner confirmation required")
+
+
+def _desktop_guard(args) -> str | None:
+    action = _action_of(args)
+    if action in _DESKTOP_PASS:
+        return None
+    label = action or "auto"
+    return (f"desktop_control '{label}' changes the desktop "
+            "— owner confirmation required")
+
+
+def _copy_guard(args) -> str | None:
+    if _action_of(args) != "copy":
+        return None
+    raw = str(args.get("destination") or args.get("dest") or "")
+    if not raw.strip():
+        return None  # the handler refuses a missing destination
+    if _inside_workspace(_resolved_destination(raw)):
+        return None
+    return ("copy destination is outside the approved workspace "
+            "— owner confirmation required")
+
+
+def _boundary_guard(name, args) -> str | None:
+    """A confirmation reason the policy fallback would miss, else None."""
+    if name == "file_processor":
+        return _fp_guard(args)
+    if name == "desktop_control":
+        return _desktop_guard(args)
+    if name == "file_controller":
+        return _copy_guard(args)
+    return None
+
+
+def _decide(name, args):
+    """policy.decide, hardened by the boundary guard above. Fails closed."""
+    try:
+        reason = _boundary_guard(name, args)
+    except Exception as exc:  # a guard crash must never become an allow
+        return policy.Decision(
+            policy.Tier.GUARDED, False,
+            f"boundary guard error ({type(exc).__name__}) "
+            "— treated conservatively",
+        )
+    if reason is not None:
+        return policy.Decision(policy.Tier.GUARDED, False, reason)
+    return policy.decide(name, args)
+
 
 
 async def dispatch(fc, handler, player, response_factory):
@@ -53,7 +219,7 @@ async def dispatch(fc, handler, player, response_factory):
     second limit) and shows the result.
     """
     name = fc.name
-    decision = policy.decide(name, getattr(fc, "args", None))
+    decision = _decide(name, getattr(fc, "args", None))
 
     if decision.allow:
         waiting = confirm.pending_title()
@@ -129,13 +295,13 @@ async def dispatch_batch(calls, handler, player, response_factory):
     """
     call_list = list(calls or [])
     batch_needs_confirm = any(
-        not policy.decide(fc.name, getattr(fc, "args", None)).allow
+        not _decide(fc.name, getattr(fc, "args", None)).allow
         for fc in call_list
     )
 
     responses = []
     for fc in call_list:
-        decision = policy.decide(fc.name, getattr(fc, "args", None))
+        decision = _decide(fc.name, getattr(fc, "args", None))
         if batch_needs_confirm and decision.allow and decision.tier is not policy.Tier.OBSERVE:
             responses.append(
                 response_factory(

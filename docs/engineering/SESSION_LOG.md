@@ -1,5 +1,63 @@
 # Session Log (Trimmed)
 
+## 2026-12-29 — Policy fallback hole closed at the dispatch boundary (#178/#177); diagnostics worker off Qt signals (#175)
+
+**Problem.** Two AI-filed reviews (issues #175–#180) found that actions
+missing from `core/policy.py`'s tier tables fell through to routine-allow
+on mixed tools: `file_processor run` executed Python with no confirmation,
+save-producing actions and `desktop_control clean/organize` wrote or moved
+files unasked, and `file_controller copy` skipped the workspace destination
+check every other write verb gets — including a Windows Startup persistence
+path. Separately, the new setup diagnostics worker emitted a Qt signal
+from a background thread, which AGENTS.md forbids after the 2026-11-25
+crash. `core/policy.py` is a protected referee file (never edited directly
+by agents), so the central fix needs the owner through
+`core/self_change.py`; this round closes the runtime routes without
+touching it.
+
+**Done.** `core/custom_gate.py` gains `_decide`: `policy.decide` hardened
+by a boundary guard that can only upgrade to the existing
+freeze-and-confirm flow — `file_processor run` always confirms;
+save/transform actions confirm outside approved workspace roots
+(conditional prompt-saves pass with `save` explicitly off or inside the
+roots; pure reads — info/word_count/stats/validate/list/explain/review/
+test — still run); unknown/empty `file_processor` actions fail closed;
+`desktop_control` passes only wallpaper/list/stats/current_wallpaper;
+`file_controller copy` confirms when the handler-resolved destination
+(shortcut-aware, mirrored locally because the safety kernel may not import
+actions) is outside the roots. Both engines already dispatch through this
+module, and batch atomicity uses the same `_decide`. `ui.py` setup
+diagnostics now report through a plain deque drained by the overlay's own
+QTimer (generation-stamped; stale results discarded; the worker is a
+staticmethod holding only the deque). `actions/file_controller.py` treats
+the Windows Startup folder as sensitive, refused outright even behind a
+confirmation. `docs/engineering/POLICY_PATCH_PROPOSAL.md` carries the
+minimal central `core/policy.py` correction for owner review via
+self-change; `CentralPolicyLimitationTests` pins that `policy.decide`
+alone still shows the old verdict until then. Issues #178/#177 stay open
+until that patch is integrated; #175 closes with this merge.
+
+**Evidence.** New `tests/test_boundary_guard.py` (17 tests: the exact
+#178/#177 reproducers through the real dispatch — handler never runs
+before confirmation, exactly once after with frozen args, batch sibling
+blocked, Startup copy creates nothing) and `tests/test_ui_diagnostics.py`
+(5 tests: no signal remains, static worker touches no Qt, mailbox wiring;
+2 functional Qt tests skip in the sandbox and run in CI). Neighbouring
+batch (`test_batch_gate`, `test_policy`, file-controller/processor
+suites, `test_live_probe`, architecture boundaries, `TheCeilings`) — 133
+tests OK locally (2 skipped); `scripts/fast_verify.py` 12/12 (442 files);
+ceilings at baseline. The architecture boundary caught one design error
+mid-development (the guard first resolved destinations by importing
+`actions.file_controller`; it now mirrors only the shortcut expansion) —
+the regression harness showed all three dangerous calls executing
+handlers pre-fix and parking behind confirmation post-fix.
+
+**Next.** Owner merges the Jarvis draft PR and optionally approves
+`docs/engineering/POLICY_PATCH_PROPOSAL.md` through self-change (then
+flips `CentralPolicyLimitationTests`). Policy cluster continues with
+#176/#179/#180. AQ. Stage-2 diagnostics still await owner-run output from
+the previous round — unchanged.
+
 ## 2026-12-29 — Live key diagnostics v2: Stage 0/1 of the AQ. key investigation
 
 **Problem.** The owner's real 53-char `AQ.` key is persistently refused by

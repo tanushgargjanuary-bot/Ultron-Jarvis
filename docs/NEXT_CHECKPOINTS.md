@@ -1,4 +1,31 @@
-## Current continuation point — 2026-12-04
+## Current continuation point — 2026-12-29
+
+**Repository:** `tanushgargjanuary-bot/Ultron-Jarvis`
+**Base code commit:** `bf1353dc56193de3fea3c9eefd9e1a84c6888fe3` (PR #142 merged; AQ. diagnostics v2)
+**This round (in review, not yet merged):** boundary guard for issues #178/#177 + diagnostics mailbox for #175. `core/policy.py` untouched (protected referee file); the central policy correction is proposed in `docs/engineering/POLICY_PATCH_PROPOSAL.md` for owner review through `core/self_change.py`.
+
+### What changed in this round
+
+- `core/custom_gate.py`: `_decide` hardens `policy.decide` at the shared dispatch boundary both voice engines use. `file_processor run` always confirms; save/transform actions confirm outside approved workspace roots (conditional prompt-saves pass with `save` off or inside the roots; pure reads still run); unknown/empty `file_processor` actions fail closed; `desktop_control` passes only wallpaper/list/stats/current_wallpaper; `file_controller copy` confirms outside the roots. The guard only upgrades to the existing freeze-and-confirm flow; it never loosens a policy verdict.
+- `ui.py`: setup diagnostics worker no longer emits a Qt signal from its thread (issue #175). It appends `(generation, lines)` to a plain deque; the overlay's own QTimer drains it on the UI thread and discards stale generations.
+- `actions/file_controller.py`: the Windows Startup folder is now a sensitive path, refused outright even behind a confirmation.
+- Tests: `tests/test_boundary_guard.py`, `tests/test_ui_diagnostics.py`. Docs: `docs/engineering/POLICY_PATCH_PROPOSAL.md`, SESSION_LOG, log.txt MARK LVII, INDEX.
+
+### Evidence boundaries
+
+- Local (sandbox venv): neighbouring batch 133 tests OK (2 Qt functional tests skipped — no Qt libs in the sandbox; they run in CI), `scripts/fast_verify.py` 12/12, `TheCeilings` at baseline, architecture boundaries green. Exact-head hosted Linux/Windows checks remain the authority for Qt and platform paths.
+- Not proven here: real voice-session dispatch on the owner's machine (cannot run in the sandbox); the central `core/policy.py` verdicts (protected file — owner self-change approval pending, see the proposal). Issues #178/#177 remain open until that patch is integrated; #175 closes with this round's merge.
+- Unchanged from the previous round: AQ. key Stage-2 diagnostics still await owner-run output (RUN LIVE DIAGNOSTICS button or `scripts/diagnose_live_key.py`).
+
+**Next actions**
+1. Owner reviews/merges this round's Jarvis draft PR; optionally approves `docs/engineering/POLICY_PATCH_PROPOSAL.md` through the five-stage `core/self_change.py` path, then flips `CentralPolicyLimitationTests`.
+2. Policy cluster continues: #176 (computer_settings tier names), #179 (double confirmation), #180 (nine tools missing from policy tables).
+3. Owner runs the AQ. Live diagnostics and shares the sanitized DIAG block for the Stage-3 decision.
+4. Re-read live GitHub refs before acting; snapshots here are dated evidence, not live state.
+
+---
+
+## Previous operating snapshot — 2026-12-04
 
 **Repository:** `tanushgargjanuary-bot/Ultron-Jarvis`
 **Code merge commit:** `0f5e4486df1ff8cb14c23ca98f8d30a5316e3a44` (PR #76)

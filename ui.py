@@ -917,7 +917,6 @@ class SetupOverlay(QWidget):
     """
 
     done = pyqtSignal(dict)          # {"os": str, "gemini_api_key": str, "providers": [...]}
-    diag_done = pyqtSignal(list)     # DIAG lines from the diagnostics worker thread
 
     _OW, _OH = 660, 660
 
@@ -937,6 +936,15 @@ class SetupOverlay(QWidget):
         self._added: list[dict] = []
         self._key_bad = False
         self._rejected_key = ""
+        # Diagnostics results arrive through a plain deque (issue #175):
+        # the worker thread must never touch Qt — no widget, no signal.
+        # This overlay's own timer drains the deque on the UI thread.
+        self._diag_inbox: deque = deque()
+        self._diag_generation = 0
+        self._diag_timer = QTimer(self)  # destroyed with the overlay
+        self._diag_timer.setInterval(250)
+        self._diag_timer.timeout.connect(self._drain_diag_inbox)
+        self._diag_timer.start()
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(26, 18, 26, 18)
@@ -1031,7 +1039,6 @@ class SetupOverlay(QWidget):
             }}
         """)
         self._diag_btn.clicked.connect(self._run_diagnostics)
-        self.diag_done.connect(self._on_diag_done)
         _key_row = QHBoxLayout()
         _key_row.addWidget(self._key_preview)
         _key_row.addStretch()
@@ -1532,10 +1539,25 @@ class SetupOverlay(QWidget):
             return
         self._diag_btn.setEnabled(False)
         self._error.setText("Asking Google… (a few seconds)")
-        threading.Thread(target=self._diag_worker, args=(key,), daemon=True).start()
+        self._diag_generation += 1
+        generation = self._diag_generation
+        threading.Thread(
+            target=self._diag_worker,
+            args=(key, self._diag_inbox, generation),
+            daemon=True,
+        ).start()
 
-    def _diag_worker(self, key):
-        """Background thread: run the probe and emit its lines. Touches no Qt widgets."""
+    @staticmethod
+    def _diag_worker(key, inbox, generation):
+        """Background thread: run the probe and report through a plain deque.
+
+        This must never touch Qt — no widget and no signal (the AGENTS.md
+        threading rule, written after the 2026-11-25 crash). It holds only
+        the inbox deque the overlay handed it, so it stays safe even if the
+        overlay is closed and destroyed while the probe is still running;
+        the overlay's own timer drains the deque on the UI thread and
+        discards results from a run that has been superseded.
+        """
         try:
             import asyncio
             from core import live_probe
@@ -1549,14 +1571,23 @@ class SetupOverlay(QWidget):
         except Exception as error:                                    # noqa: BLE001
             lines = [f"DIAG: diagnostics failed ({type(error).__name__}) "
                      "— app unaffected."]
-        try:
-            self.diag_done.emit(lines)
-        except Exception as error:                                    # noqa: BLE001
-            from core import failures
-            failures.note("ui._diag_worker", error)
+        inbox.append((generation, lines))
+
+    def _drain_diag_inbox(self):
+        """UI thread (this overlay's own timer): show finished diagnostics.
+
+        A result from a superseded run is discarded. If the overlay was
+        closed while the probe ran, this timer was destroyed with it, so
+        nothing here can ever touch a deleted widget.
+        """
+        while self._diag_inbox:
+            generation, lines = self._diag_inbox.popleft()
+            if generation != self._diag_generation:
+                continue
+            self._on_diag_done(lines)
 
     def _on_diag_done(self, lines):
-        """Diagnostics finished (queued from the worker): re-enable the button
+        """Diagnostics drained on the UI thread: re-enable the button
         and put every line in the Activity Log — it is behind this overlay
         until the panel closes, so say here that it is there."""
         try:
