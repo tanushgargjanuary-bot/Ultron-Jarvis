@@ -86,5 +86,43 @@ class RouteScorecardTests(unittest.TestCase):
         self.assertIn("conversation", table)
 
 
+class RecorderWindowMarkingTests(unittest.TestCase):
+    """Issue #167: a verified task credits exactly its serving attempts."""
+
+    def _recorder(self):
+        from core.route_scorecard import RouteRecorder
+
+        recorder = RouteRecorder()
+        recorder.record(RouteOutcome("conversation", "Groq", "m",
+                                     completed=True, recorded_at=100.0))
+        recorder.record(RouteOutcome("conversation", "Groq", "m",
+                                     completed=True, recorded_at=150.0))
+        recorder.record(RouteOutcome("conversation", "Groq", "m",
+                                     completed=False, recorded_at=120.0))
+        recorder.record(RouteOutcome("sidecar", "Groq", "m",
+                                     completed=True, recorded_at=120.0))
+        recorder.record(RouteOutcome("conversation", "Groq", "m",
+                                     completed=True, recorded_at=900.0))
+        return recorder
+
+    def test_marks_only_completed_in_window_for_purpose(self):
+        recorder = self._recorder()
+        upgraded = recorder.mark_verified_window(100.0, 200.0,
+                                                 purpose="conversation")
+        self.assertEqual(upgraded, 2)
+        (stats,) = [s for s in recorder.summarise()
+                    if s.purpose == "conversation"]
+        self.assertEqual(stats.verified, 2)
+        self.assertEqual(stats.attempts, 4)
+
+    def test_window_without_purpose_marks_all_purposes(self):
+        recorder = self._recorder()
+        self.assertEqual(recorder.mark_verified_window(0.0, 200.0), 3)
+
+    def test_empty_window_marks_nothing(self):
+        recorder = self._recorder()
+        self.assertEqual(recorder.mark_verified_window(500.0, 600.0), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
