@@ -14,11 +14,12 @@ from __future__ import annotations
 import logging
 import re
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from core.capability_contract import contracts_from_registry, validate_call
 from custom_jarvis import plan_state
 from custom_jarvis import settings as config
 from custom_jarvis.brain import (
@@ -187,9 +188,26 @@ class AutonomousPlanner:
         tool_registry: Optional[ToolRegistry] = None,
         max_steps: Optional[int] = None,
         verbose: bool = True,
+        route_through_gateway: bool = False,
+        gateway_timeout_s: float = 120.0,
+        route_recorder=None,
     ):
         self.brain = brain or JarvisBrain()
         self.tool_registry = tool_registry or default_tool_registry
+        # Issue #167: when the planner's independent goal check verifies a
+        # plan, the route attempts that served it are marked verified in
+        # the recorder (window = this run's span). None = no marking.
+        self.route_recorder = route_recorder
+        if route_through_gateway:
+            # Issue #162: execute planner tools via core.tool_gateway
+            # (ExecutionContext, timeout, audit) behind the same
+            # ToolResult-shaped surface — see planner_gateway.py. Opt-in
+            # until the default routing is flipped deliberately.
+            from custom_jarvis.planner_gateway import GatewayPlannerTools
+
+            self.tool_registry = GatewayPlannerTools(
+                self.tool_registry, timeout_s=gateway_timeout_s
+            )
         self.max_steps = max_steps or config.MAX_PLAN_STEPS
         self.verbose = verbose
         self.governor = None
@@ -222,6 +240,23 @@ class AutonomousPlanner:
         except Exception:
             # Learning must never turn a reported task failure into a planner crash.
             logger.exception("Could not record planner post-mortem")
+
+    def _contracts(self, available_tools) -> Dict[str, Any]:
+        """Capability contracts from the registry rows, read-only enriched.
+
+        Built from the same rows the brain planned against; read-only
+        knowledge comes from the one set that already gates approvals
+        (ControlledRegistry.READ_ONLY), and everything not in it stays
+        unknown — never assumed safe (issue #162).
+        """
+        contracts = contracts_from_registry(
+            available_tools if isinstance(available_tools, list) else []
+        )
+        from custom_jarvis.runtime import ControlledRegistry
+
+        for _name in ControlledRegistry.READ_ONLY & contracts.keys():
+            contracts[_name] = replace(contracts[_name], read_only=True)
+        return contracts
 
     def _checkpoint(self, plan: Plan, *, persist: bool = True) -> bool:
         # The active-plan file is a minimal, non-output checkpoint. `on_checkpoint`
@@ -467,6 +502,9 @@ class AutonomousPlanner:
         # 2. Decompose into Action Steps (Open-Manus Decomposition)
         # -------------------------------------------------------------
         available_tools = self.tool_registry.list_tools()
+        # Issue #162: one capability contract, enforced here in the planner
+        # loop before any tool runs (see _contracts).
+        contracts = self._contracts(available_tools)
         raw_steps = (
             prepared_steps
             if prepared_steps is not None
@@ -629,10 +667,31 @@ class AutonomousPlanner:
                     return self._checkpoint(plan)
 
                 self.tool_registry.on_approval = record_approval
+            # Fail-closed contract pre-flight (#162): an unknown tool or a
+            # missing required argument is refused here, before any handler
+            # runs. The refusal travels the ordinary failure path below, so
+            # reflection sees it exactly like a tool failure.
+            contract_decision = validate_call(
+                contracts.get(step.tool_name), resolved_args
+            )
             try:
-                tool_res: ToolResult = self.tool_registry.execute(
-                    step.tool_name, **resolved_args
-                )
+                if contract_decision.allow:
+                    tool_res: ToolResult = self.tool_registry.execute(
+                        step.tool_name, **resolved_args
+                    )
+                else:
+                    detail = "; ".join(contract_decision.violations)
+                    record(f"[!] Contract refusal for '{step.tool_name}': {detail}")
+                    tool_res = ToolResult(
+                        success=False,
+                        output="",
+                        error=f"Contract refusal: {detail}",
+                        metadata={
+                            "contract_violations": list(
+                                contract_decision.violations
+                            )
+                        },
+                    )
             finally:
                 if hasattr(self.tool_registry, "on_approval"):
                     self.tool_registry.on_approval = previous_approval_observer
@@ -815,6 +874,15 @@ class AutonomousPlanner:
         goal_verification = verify_goal(
             infer_goal_assertions(goal, plan.steps, workspace), workspace, plan.steps
         )
+        # Issue #167: an independently verified goal credits the route
+        # attempts that served this run. Marking is best-effort telemetry —
+        # it must never turn a verified plan into a crashed one.
+        if goal_verification.get("goal_verified") and self.route_recorder is not None:
+            try:
+                self.route_recorder.mark_verified_window(
+                    start_time, time.time(), purpose="conversation")
+            except Exception:
+                logger.exception("Could not mark route outcomes verified")
         return PlanExecutionResult(
             goal=goal,
             intent=intent_result,
@@ -827,6 +895,34 @@ class AutonomousPlanner:
             spoken_message=companion_spoken,
             goal_verification=goal_verification,
         )
+
+    def execute_dag(self, nodes, *, task_id: str = "plan", completed=()):
+        """Run a validated task DAG through this planner's registry (#163).
+
+        The planner's sequential loop stays the default path; this wires
+        the durable executor (custom_jarvis/task_dag_executor.py) to the
+        same registry and the same #162 contract pre-flight, so a graph
+        planned elsewhere runs with identical enforcement. Postcondition
+        verification reads the tool result's own verified marker — an
+        executed-but-unverified node blocks its dependents like any
+        unverified outcome. Pass `completed=` (node ids or a checkpoint
+        dict) to resume without re-running finished work.
+        """
+        from custom_jarvis.task_dag_executor import DagExecutor
+
+        contracts = self._contracts(self.tool_registry.list_tools())
+
+        def run_tool(node):
+            return self.tool_registry.execute(node.tool_name, **dict(node.args or {}))
+
+        def verifier(node, outcome):
+            metadata = getattr(outcome, "metadata", None) or {}
+            return metadata.get("verification") == "verified"
+
+        executor = DagExecutor(
+            run_tool, contracts=contracts, verifier=verifier,
+            completed=completed, task_id=task_id)
+        return executor.run(nodes)
 
     def resume_from_checkpoint(self, checkpoint_payload, approve_resume=True):
         """Validate a saved plan, verify completed artifacts, and resume safely."""
