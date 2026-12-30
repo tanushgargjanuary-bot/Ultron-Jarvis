@@ -17,6 +17,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -218,6 +219,20 @@ class AsATool(unittest.TestCase):
         self.folder = tempfile.TemporaryDirectory()
         self.base = Path(self.folder.name)
         self.asked = []
+        # Performing real tools notes their usage, which persists through
+        # config_manager into the owner's config/api_keys.json. Redirect it
+        # into the temp workspace (and drain the queue before restoring),
+        # or the suite leaves a stray host file (scripts/verify.py exit 3).
+        from memory import config_manager as settings
+        config_dir = self.base / "config"
+        config_dir.mkdir(parents=True, exist_ok=True)
+        for attr, value in (("CONFIG_DIR", config_dir),
+                            ("CONFIG_FILE", config_dir / "api_keys.json")):
+            patcher = patch.object(settings, attr, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        from core import tool_usage
+        self.addCleanup(tool_usage.settle, 2.0)
 
         def approval(kind, *rest):
             self.asked.append(kind)

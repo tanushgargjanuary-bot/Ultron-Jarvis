@@ -216,6 +216,38 @@ writes found except where noted). Proposed:
   replace with `play`/`stop`/`mute`/`unmute` ROUTINE. (`desktop_control`'s
   fake `screenshot` entry is covered by hunk 2.)
 
+## Hunk 7 — route `self_change.rehearse()` through the hardened sandbox (#165)
+
+Verified 2026-12-30. `core/self_change.py` is protected; this hunk is
+a proposal for owner application via the five-stage self-change, not
+an edit made by the agent. `rehearse()` currently runs the candidate
+check with a plain `subprocess.run(command, cwd=folder, ...)` — the
+child inherits the full parent environment (API keys included) and a
+timeout raises `TimeoutExpired` while grandchildren may survive.
+`core/sandbox.run_sandboxed` (hardened in the round-33 slice: scrubbed
+default env, POSIX process-group kill, Windows Job Object) is the
+boundary rehearsal should use. Proposed change inside `rehearse()`,
+outcome shape unchanged:
+
+- Replace the `subprocess.run(...)` call with
+  `run_sandboxed(command, cwd=str(folder), timeout_s=timeout)` and
+  read `result.returncode` / `result.stdout` / `result.stderr` from
+  the `SandboxResult`.
+- Replace the `except subprocess.TimeoutExpired` outcome with a
+  `result.timed_out` check producing the same
+  `{"ok": False, "tail": "the rehearsal did not finish in time", ...}`
+ dict (process-group kill means no orphaned grandchildren to clean
+  up afterwards).
+- The disposable-workspace lifetime already matches
+  `core/disposable_worker.py`; rehearse keeps its own copy-tree
+  because it must apply the proposal bytes before running — only the
+  execution boundary changes.
+
+After applying: `tests/test_self_change_lifecycle.py` (round 32)
+must stay green unchanged, and a rehearsal of a `verify.py` command
+should be re-run by hand on the owner machine (Windows Job Object
+path) before the change is trusted.
+
 ## After applying (owner, via self-change)
 
 1. Flip `CentralPolicyLimitationTests` in `tests/test_boundary_guard.py` to

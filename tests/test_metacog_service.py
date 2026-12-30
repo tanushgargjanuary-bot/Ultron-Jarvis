@@ -29,6 +29,23 @@ class Base(unittest.TestCase):
         checkpoint = patch.object(plan_state, "FOLDER", self.base / "plan-state")
         checkpoint.start()
         self.addCleanup(checkpoint.stop)
+        # Executing real tools notes their usage, and usage persists through
+        # config_manager into config/api_keys.json — the owner's real settings
+        # file. Point it at the temp workspace like plan_state above, or the
+        # suite leaves a stray host file behind (scripts/verify.py exit 3).
+        from memory import config_manager as settings
+        settings_dir = self.base / "config"
+        settings_dir.mkdir()
+        for attr, value in (("CONFIG_DIR", settings_dir),
+                            ("CONFIG_FILE", settings_dir / "api_keys.json")):
+            patcher = patch.object(settings, attr, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        # Usage notes flush on a writer thread (and at exit); drain the queue
+        # while the temp settings path is still patched, so no late write can
+        # land in the real config after these cleanups restore it.
+        from core import tool_usage
+        self.addCleanup(tool_usage.settle, 2.0)
         self.workspace = self.base / "ws"
         self.workspace.mkdir()
         (self.workspace / "app.py").write_text(
