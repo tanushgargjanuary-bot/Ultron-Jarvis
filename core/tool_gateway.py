@@ -61,6 +61,10 @@ class ExecutionContext:
     approved_digest: str
     timeout_s: float = 120.0
     cancel_event: threading.Event | None = field(default=None, compare=False)
+    # Issue #164: the AuthorizationContext minted at human approval
+    # (core/auth_context via core/custom_gate), carried for handlers that
+    # must prove task-bound authorization. None for routine calls.
+    authorization_context: Any | None = field(default=None, compare=False)
 
     @property
     def is_cancelled(self) -> bool:
@@ -75,6 +79,7 @@ class ExecutionContext:
         workspace: str = "",
         timeout_s: float = 120.0,
         cancel_event: threading.Event | None = None,
+        authorization_context: Any | None = None,
     ) -> "ExecutionContext":
         return cls(
             correlation_id=uuid.uuid4().hex[:12],
@@ -83,6 +88,7 @@ class ExecutionContext:
             approved_digest=compute_args_digest(tool_name, args),
             timeout_s=timeout_s,
             cancel_event=cancel_event,
+            authorization_context=authorization_context,
         )
 
 

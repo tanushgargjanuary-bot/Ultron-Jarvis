@@ -71,8 +71,39 @@ def main(argv=None) -> int:
         f"{selected}/{total} tests across {module_count} modules",
         flush=True,
     )
-    result = unittest.TextTestRunner(verbosity=args.verbosity).run(suite)
+    result = _DiagRunner(verbosity=args.verbosity).run(suite)
     return 0 if result.wasSuccessful() else 1
+
+
+class _DiagResult(unittest.TextTestResult):
+    """TEMP diagnostic (round-38 Windows hunt): report failures as they happen.
+
+    Job logs are unreachable from the sandbox that reads them, and end-of-run
+    summaries are crowded out of the annotation list. An immediate
+    ``::error::`` line per failure survives as a check annotation naming the
+    test. Remove with the diagnostic commit that follows the diagnosis.
+    """
+
+    def _report(self, test, err):
+        first = ""
+        for line in str(err[1]).splitlines():
+            if line.strip():
+                first = line.strip()
+                break
+        label = f"{type(err[1]).__name__}: {first}" if first else type(err[1]).__name__
+        print(f"::error::DIAG38 {test.id()}: {label[:300]}", flush=True)
+
+    def addFailure(self, test, err):
+        self._report(test, err)
+        super().addFailure(test, err)
+
+    def addError(self, test, err):
+        self._report(test, err)
+        super().addError(test, err)
+
+
+class _DiagRunner(unittest.TextTestRunner):
+    resultclass = _DiagResult
 
 
 if __name__ == "__main__":

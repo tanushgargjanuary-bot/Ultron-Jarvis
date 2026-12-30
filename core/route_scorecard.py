@@ -16,15 +16,20 @@ core that ranking will consume:
 
 Cost figures are caller-supplied estimates (core/cost_accounting.py's
 CostMeter already estimates per-token cost at record_use time); this
-module deliberately does not price anything itself. Recording live
-outcomes from RoutedLLM.chat — with a verifier defining "verified" —
-is the next slice; until then the scorecard is fed by evaluations
-(core/capability harness goals) and tests, and says so.
+module deliberately does not price anything itself.
+
+Live recording landed with the next slice: RoutedLLM.chat reports one
+RouteOutcome per attempt through its on_outcome hook (completed,
+latency, tokens — verified stays False there, because a chat answer
+has no postcondition). A caller that independently verifies a result
+(task goal checks, the capability harness) marks it via
+RouteRecorder.mark_verified; until then the scorecard ranks on
+completed-only evidence and says so instead of inventing certainty.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from core.numerics import wilson_lower
 
@@ -41,6 +46,7 @@ class RouteOutcome:
     latency_s: float = 0.0
     cost_usd: float = 0.0
     tokens: int = 0
+    recorded_at: float = 0.0  # epoch seconds when the attempt was reported
 
     @property
     def route_key(self) -> tuple[str, str, str]:
@@ -140,7 +146,75 @@ def render_markdown(stats: list[RouteStats]) -> str:
         lat = (f"{s.latency_per_verified_s:.2f}s"
                if s.latency_per_verified_s is not None else "—")
         route = f"{s.provider}/{s.model}" if s.model else s.provider
-        lines.append(
-            f"| {s.purpose} | {route} | {s.attempts} | {s.verified} | "
-            f"{s.verified_rate_lower:.2f} | {cost} | {lat} |")
+    lines.append(
+        f"| {s.purpose} | {route} | {s.attempts} | {s.verified} | "
+        f"{s.verified_rate_lower:.2f} | {cost} | {lat} |")
     return "\n".join(lines) + "\n"
+
+
+class RouteRecorder:
+    """Bounded live sink for RouteOutcomes, callable as an on_outcome hook.
+
+    RoutedLLM.chat calls the recorder once per attempt. The list is
+    capped (oldest outcomes drop first) so a long-running process
+    cannot grow it without bound. mark_verified() is the only path to
+    verified=True: something outside the chat path must have checked
+    the result independently.
+    """
+
+    def __init__(self, *, max_outcomes: int = 1000) -> None:
+        self._outcomes: list[RouteOutcome] = []
+        self._max = max(1, int(max_outcomes))
+
+    def __call__(self, outcome: RouteOutcome) -> None:
+        self.record(outcome)
+
+    def record(self, outcome: RouteOutcome) -> RouteOutcome:
+        self._outcomes.append(outcome)
+        overflow = len(self._outcomes) - self._max
+        if overflow > 0:
+            del self._outcomes[:overflow]
+        return outcome
+
+    def mark_verified(self, index: int = -1) -> RouteOutcome:
+        """Upgrade one recorded outcome to verified (and completed)."""
+        outcome = replace(self._outcomes[index], verified=True, completed=True)
+        self._outcomes[index] = outcome
+        return outcome
+
+    def mark_verified_window(self, start: float, end: float, *,
+                             purpose: str | None = None) -> int:
+        """Mark every completed-but-unverified outcome in [start, end] verified.
+
+        This is how a caller that independently verified a whole task
+        (e.g. the planner's goal check) credits the route attempts that
+        served it: the window is that task's execution span. Attempts
+        outside the window, failed attempts, and other purposes are
+        untouched. Returns how many outcomes were upgraded; 0 is a
+        perfectly good answer (the task may not have used this path).
+        """
+        upgraded = 0
+        for index, outcome in enumerate(self._outcomes):
+            if not outcome.completed or outcome.verified:
+                continue
+            if not (start <= outcome.recorded_at <= end):
+                continue
+            if purpose is not None and outcome.purpose != purpose:
+                continue
+            self._outcomes[index] = replace(outcome, verified=True)
+            upgraded += 1
+        return upgraded
+
+    def outcomes(self) -> list[RouteOutcome]:
+        return list(self._outcomes)
+
+    def summarise(self) -> list[RouteStats]:
+        return summarise(self._outcomes)
+
+    def render(self) -> str:
+        return render_markdown(self.summarise())
+
+
+# Process-lifetime sink wired into RoutedLLM by main.py. Bounded by
+# RouteRecorder itself; read back via summarise()/render() above.
+LIVE_RECORDER = RouteRecorder()
