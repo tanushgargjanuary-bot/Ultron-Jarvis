@@ -62,7 +62,12 @@ def step_environment() -> dict:
     the same step three times. `PYTHONFAULTHANDLER` makes Python print where the crash happened, and
     `PYTHONUNBUFFERED` makes the output stop where the crash did.
     """
-    return dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONFAULTHANDLER="1", PYTHONUNBUFFERED="1")
+    # TEMP diagnostic (round-38 stray hunt): PYTHONPATH=ROOT so the root
+    # sitecustomize.py shim loads in every child even under safe-path defaults.
+    pythonpath = str(ROOT) + (os.pathsep + os.environ["PYTHONPATH"]
+                              if os.environ.get("PYTHONPATH") else "")
+    return dict(os.environ, QT_QPA_PLATFORM="offscreen", PYTHONFAULTHANDLER="1",
+                PYTHONUNBUFFERED="1", PYTHONPATH=pythonpath)
 
 
 def _run_regression_suite(shards: int, environment: dict) -> int:
@@ -215,6 +220,8 @@ def main(argv=None):
             return result.returncode
     stray_after = set(_stray_host_files()) - stray_before
     if stray_after:
+        # TEMP diagnostic (round-38 stray hunt): name the files as an annotation.
+        print(f"::error::DIAG38 STRAY-CREATED {sorted(stray_after)}", flush=True)
         print("\nFAILED: the suite left files in the project it must not touch:", flush=True)
         for name in sorted(stray_after):
             print(f"  {name}", flush=True)

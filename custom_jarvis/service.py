@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 
 from core import policy
+from core.route_scorecard import LIVE_RECORDER
 from custom_jarvis.addon_runtime import AddonRegistry
 from custom_jarvis.addon_tools import register_addon_tools
 from custom_jarvis.metacog import Ledger
@@ -173,8 +174,11 @@ class CustomService:
         # Reuse deterministic planner logic only. No old cloud provider or model
         # is constructed; MARK controls conversation and repair provider routing.
         brain = JarvisBrain(api_key="")
+        # Planner execution routes through core.tool_gateway (issue #162)
+        # and a goal-verified plan credits its route attempts (#167).
         self.planner = AutonomousPlanner(
-            brain=brain, tool_registry=self.control, verbose=False
+            brain=brain, tool_registry=self.control, verbose=False,
+            route_through_gateway=True, route_recorder=LIVE_RECORDER,
         )
         self.planner.metacog = self.metacog
         self.planner.governor = self.governor

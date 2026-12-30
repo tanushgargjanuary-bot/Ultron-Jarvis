@@ -121,6 +121,7 @@ from core import reconnect_policy as _reconnect
 from core import tool_prompt, tool_usage
 from core import crash as _crash
 from core.tool_gateway import ExecutionContext, ToolGateway, strip_null_args
+from core.route_scorecard import LIVE_RECORDER as _ROUTE_RECORDER
 from core.leaf_generations import LeafGenerations
 from custom_jarvis import local_fallback as _local
 from custom_jarvis import mcp_client as _mcp
@@ -1864,6 +1865,7 @@ class JarvisLive:
             name,
             args,
             workspace=str(self.ui.current_file or ""),
+            authorization_context=getattr(fc, "_auth_context", None),
         )
         action_ctx = {
             "player": self.ui,
@@ -1874,6 +1876,9 @@ class JarvisLive:
             # approved (issue #179); empty for routine calls. Never
             # taken from model args — it rides the frozen call object.
             "approval_token": getattr(fc, "_approval_token", None),
+            # Authorization envelope minted at the same approval (#164);
+            # None for routine calls. Same frozen-call channel as above.
+            "authorization_context": getattr(fc, "_auth_context", None),
         }
         gw_outcome = await gateway.dispatch(
             name,
@@ -3015,6 +3020,7 @@ class JarvisLive:
                 route_table, route_clients, route_ids,
                 log=self.ui.write_log, persist=persist_conversation_provider,
                 on_cost_warning=self._announce_cost_warning,
+                on_outcome=_ROUTE_RECORDER,
             )
             self._routing_runtime = llm
 
