@@ -51,6 +51,7 @@ import time
 from typing import Any, AsyncIterator, Optional
 
 from core import voice_style
+from core.voice_turns import AudioChunk, VoiceState, VoiceTurnController
 
 from providers import schema
 from providers.base import DEFAULT_CAPS, FunctionCall, Msg
@@ -127,6 +128,14 @@ class PipelineEngine:
         self._llm = llm
         self._stt = stt
         self._tts = tts
+        # Generation-bound turn authority (issue #168): interrupt() stops
+        # playback AND cancels the generation through this controller, and
+        # _speak drops chunks from superseded generations. Detection of
+        # speech over playback stays the engine's job — barge_in below
+        # remains False until an adapter can honestly say otherwise.
+        self._voice_turns = VoiceTurnController(
+            on_stop_playback=self._stop_playback_now,
+            on_cancel_generation=self._cancel_generation_now)
         self._log = log or (lambda m: None)
         self._history_chars = history_chars
         self._release_task: Optional[asyncio.Task] = None
@@ -141,8 +150,10 @@ class PipelineEngine:
             "vision": bool(llm_caps.get("vision")),
             "audio_out": tts is not None,
             # A local pipeline has no server deciding when the user has started
-            # talking over it. Until an engine can do that, `interrupt()` stops
-            # playback and this stays false rather than claiming otherwise.
+            # talking over it. The turn controller makes interruption stop
+            # playback and drop stale audio, but detection over playback is
+            # still the engine's to support — this stays false until an
+            # adapter can honestly claim it.
             "barge_in": False,
             "non_blocking": False,
             "resumption": False,
@@ -209,7 +220,15 @@ class PipelineEngine:
         if emit_heard:
             await self._emit(Msg.heard(text))
         await self._emit(Msg.said(response))
-        await self._speak(response)
+        # A route-switch answer is spoken outside _generate; give it its own
+        # generation (issue #168) so the gate admits it and interrupt() can
+        # still supersede it like any other turn.
+        generation = self._voice_turns.begin_turn()
+        try:
+            await self._speak(response, generation)
+        finally:
+            if self._voice_turns.generation == generation:
+                self._voice_turns.set_state(VoiceState.IDLE)
         await self._emit(Msg.turn_end())
         return True
 
@@ -544,15 +563,39 @@ class PipelineEngine:
             await asyncio.gather(*jobs, return_exceptions=True)
 
     # ── interruption ─────────────────────────────────────────────────────────
+    def _stop_playback_now(self, _generation: int) -> None:
+        """Halt TTS playback at once (issue #168); absence of stop() is tolerated."""
+        stop = getattr(self._tts, "stop", None)
+        if callable(stop):
+            try:
+                stop()
+            except Exception as error:  # a stop failure must not mask the interrupt
+                failures.note("orchestrator.tts_stop", error)
+
+    def _cancel_generation_now(self, _generation: int) -> None:
+        """Cancel the in-flight generation task, if one is running."""
+        if self._gen and not self._gen.done():
+            self._gen.cancel()
+
+    def _spawn_generation(self):
+        """Start a generation under a fresh turn-controller generation."""
+        self._voice_turns.begin_turn()
+        self._voice_turns.set_state(VoiceState.THINKING)
+        return asyncio.create_task(self._generate())
+
     def interrupt(self) -> None:
         """Stop the current generation. Called when the user talks over it.
 
         The generation is cancelled but the history is left as it is: whatever
         was already said was heard, and deleting it would make the assistant
         deny having said something the user is replying to.
+
+        Delegated to the turn controller (issue #168): playback stops
+        (cancelling the asyncio task alone never stopped the audio
+        thread), the generation is superseded so late chunks are
+        dropped, and the task is cancelled.
         """
-        if self._gen and not self._gen.done():
-            self._gen.cancel()
+        self._voice_turns.interrupt()
 
     # ── generation ───────────────────────────────────────────────────────────
     def _queue_generation(self) -> None:
@@ -571,14 +614,14 @@ class PipelineEngine:
         if self._gen and not self._gen.done():
             self._followup = True
             return
-        self._gen = asyncio.create_task(self._generate())
+        self._gen = self._spawn_generation()
 
     def _start_generation(self) -> None:
         """Generate now, replacing anything running. Only used where the
         conversation genuinely moved on — a tool result completing the turn."""
         if self._gen and not self._gen.done():
             self._gen.cancel()
-        self._gen = asyncio.create_task(self._generate())
+        self._gen = self._spawn_generation()
 
     async def _generate(self) -> None:
         """Run one turn: stream the language model's reply, speak it a sentence at a time, and run the
@@ -591,6 +634,7 @@ class PipelineEngine:
         the end of the reply. A failure of the language model is reported (`_report`), said aloud,
         and the turn is ended.
         """
+        generation = self._voice_turns.generation  # turn authority (issue #168)
         said: list[str] = []
         calls: list[FunctionCall] = []
         t0 = time.monotonic()
@@ -617,7 +661,7 @@ class PipelineEngine:
                     for sentence in ready:
                         said.append(sentence)
                         await self._emit(Msg.said(sentence))
-                        await self._speak(sentence)
+                        await self._speak(sentence, generation)
                 if ev.get("tool_calls"):
                     calls.extend(ev["tool_calls"])
 
@@ -627,7 +671,7 @@ class PipelineEngine:
                 if first_word is None:
                     first_word = time.monotonic() - t0
                 await self._emit(Msg.said(pending.strip()))
-                await self._speak(pending.strip())
+                await self._speak(pending.strip(), generation)
             if thinking.hid:
                 self._timing["thought"] = thinking.hid
 
@@ -734,7 +778,7 @@ class PipelineEngine:
             if self._followup:
                 # Something was injected while this answer was being produced.
                 self._followup = False
-                self._gen = asyncio.create_task(self._generate())
+                self._gen = self._spawn_generation()
 
         except asyncio.CancelledError:
             raise
@@ -746,10 +790,32 @@ class PipelineEngine:
             await self._emit(Msg.said(_failure_line("the language model", e)))
             await self._emit(Msg.turn_end())
         finally:
+            # Back to idle only if this generation is still the live one — a
+            # followup spawned above owns the controller state now.
+            if self._voice_turns.generation == generation:
+                self._voice_turns.set_state(VoiceState.IDLE)
             if callable(getattr(self._llm, "handle_switch", None)):
                 self._sync_llm_caps()
 
-    async def _speak(self, text: str) -> None:
+    async def _emit_audio_gated(self, pcm: bytes, generation: int) -> bool:
+        """Emit one chunk only while *generation* is the live one (issue #168).
+
+        Chunks are stamped with the generation that produced them, so a
+        superseded turn's audio is dropped (and counted by the controller)
+        even if a new turn has already begun. Returns True when emitted;
+        False tells the caller to stop speaking for the dead turn. The
+        first live chunk of a listening/thinking turn moves it to SPEAKING.
+        """
+        if (self._voice_turns.state in (VoiceState.LISTENING, VoiceState.THINKING)
+                and generation == self._voice_turns.generation):
+            self._voice_turns.start_speaking()
+        chunk = AudioChunk(generation=generation, kind="tts", payload=pcm)
+        if not self._voice_turns.accept_chunk(chunk):
+            return False
+        await self._emit(Msg.audio(pcm))
+        return True
+
+    async def _speak(self, text: str, generation: int) -> None:
         """Synthesise one sentence with the voice and emit its audio.
 
         The text is cleaned for speech first. The language the user was heard speaking is passed on
@@ -779,7 +845,9 @@ class PipelineEngine:
                     if first is None:
                         first = time.monotonic() - t0
                     total += len(pcm)
-                    await self._emit(Msg.audio(pcm))
+                    ack = await self._emit_audio_gated(pcm, generation)
+                    if not ack:
+                        return
         except asyncio.CancelledError:
             raise
         except Exception as e:

@@ -42,6 +42,12 @@ CHANGED 2026-12-29 — approval receipts, one confirmation one execution (#179)
     digest and carries it on the frozen call object to the handler.
     computer_settings restart/shutdown/toggle_wifi consume it instead of
     parking a second banner; without a receipt they keep their own gate.
+
+CHANGED 2026-12-30 — authorization envelope at approval (#164)
+    run_approved also mints an immutable AuthorizationContext (task-bound to
+    this call, args-digest-bound, expiring with the receipt) onto the frozen
+    call as _auth_context and validates it before the handler runs. Routine
+    calls mint nothing; only a human-approved call carries an envelope.
 """
 
 from __future__ import annotations
@@ -55,6 +61,9 @@ from pathlib import Path
 
 from core import confirm, display_text, policy
 from core import undo as undo_mod
+from core.auth_context import AuthRegistry
+from core.auth_context import mint as _mint_auth_context
+from core.tool_gateway import strip_null_args
 
 # Only explicitly named observational tools bypass a confirmation. Kept for the
 # callers that still import it; `policy` is the authority now.
@@ -270,6 +279,30 @@ def consume_receipt(token, name, args) -> bool:
             and digest == _receipt_digest(name, args))
 
 
+# Authorization envelopes (issue #164) --------------------------------------
+# A human approval at this gate also mints an AuthorizationContext
+# (core.auth_context) bound to the frozen tool+args digest and carries it
+# on the frozen call object as _auth_context (never inside model args).
+# run_approved validates it immediately before the handler runs; handlers
+# that need to prove task-bound authorization read it via
+# auth_context_for() and decide for themselves, exactly as they consume
+# receipts above. Routine/observe calls mint nothing — no human approved
+# them, so no envelope claims otherwise. PAI/Hub stays the global owner
+# of grants/audit; this registry is the in-process enforcement point.
+
+_AUTH_REGISTRY = AuthRegistry()
+
+
+def auth_context_for(frozen):
+    """The AuthorizationContext minted for this frozen call, or None."""
+    return getattr(frozen, "_auth_context", None)
+
+
+def revoke_task_auth(task_id) -> int:
+    """Revoke every envelope issued for one task. Returns how many."""
+    return _AUTH_REGISTRY.revoke(str(task_id))
+
+
 async def dispatch(fc, handler, player, response_factory):
     """Decide what to do with one tool call from the model, and return the response to send back.
 
@@ -329,6 +362,23 @@ async def dispatch(fc, handler, player, response_factory):
 
     def run_approved():
         frozen._approval_token = mint_receipt(name, frozen.args)
+        approved_args = strip_null_args(dict(frozen.args or {}))
+        auth_ctx = _AUTH_REGISTRY.issue(_mint_auth_context(
+            task_id=f"voice:{fc.id}",
+            principal="owner",
+            capability_id=name,
+            action=decision.tier.value,
+            args=approved_args,
+            approval_receipt=frozen._approval_token,
+            ttl_s=_RECEIPT_TTL_S,
+        ))
+        frozen._auth_context = auth_ctx
+        authorized, why = _AUTH_REGISTRY.validate(
+            auth_ctx, capability_id=name, action=decision.tier.value,
+            args=approved_args)
+        if not authorized:
+            return (f"Approved action refused: authorization invalid ({why}). "
+                    "Nothing executed.")
         future = asyncio.run_coroutine_threadsafe(handler(frozen), loop)
         try:
             result = future.result(timeout=300)

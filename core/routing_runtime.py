@@ -4,16 +4,23 @@
 candidate routes and fails over the way the one-shot ladder in `core/gemini.py`
 does: rest what failed before it answered, skip what is out of quota, and
 never switch once words were spoken.
+
+Every attempt is also measured (issue #167): the on_outcome hook receives one
+core.route_scorecard.RouteOutcome per route tried — completed, latency and
+tokens. "Verified" is never set here; only an independent checker downstream
+may claim it (RouteRecorder.mark_verified).
 """
 
 from __future__ import annotations
 
 import asyncio
 import re
+import time
 from collections.abc import Callable
 from typing import Any
 
 from core import failures
+from core.route_scorecard import RouteOutcome
 from core.routing import (
     Provider, Purpose, Refusal, Route, RoutingTable, apply_switch, parse_switch,
 )
@@ -82,7 +89,8 @@ class RoutedLLM:
     def __init__(self, table: RoutingTable, clients: dict[str, Any],
                  provider_ids: dict[str, str], *, log: Callable[[str], None] | None = None,
                  persist: Callable[[str], None] | None = None,
-                 on_cost_warning: Callable[[dict], None] | None = None) -> None:
+                 on_cost_warning: Callable[[dict], None] | None = None,
+                 on_outcome: Callable[[RouteOutcome], None] | None = None) -> None:
         self.table = table
         self._clients = {str(key).lower(): value for key, value in clients.items()}
         self._provider_ids = {str(key).lower(): str(value)
@@ -90,7 +98,29 @@ class RoutedLLM:
         self._log = log or (lambda _message: None)
         self._persist = persist or (lambda _provider_id: None)
         self._on_cost_warning = on_cost_warning or (lambda _warning: None)
+        # Issue #167 live recording: one RouteOutcome per attempt. The hook
+        # only ever sees completed/latency/tokens — verified is decided by
+        # whoever checks the result afterwards (core.route_scorecard).
+        self._on_outcome = on_outcome or (lambda _outcome: None)
         self._caps = self._shared_caps()
+
+    def _record_outcome(self, route: Route, *, completed: bool,
+                        started: float, tokens: int) -> None:
+        """Report one attempt's measured outcome; a recorder fault never breaks chat."""
+        outcome = RouteOutcome(
+            purpose=Purpose.CONVERSATION.value,
+            provider=route.provider,
+            model=route.model,
+            completed=completed,
+            latency_s=max(0.0, time.monotonic() - started),
+            tokens=max(0, int(tokens or 0)),
+            recorded_at=time.time(),
+        )
+        try:
+            self._on_outcome(outcome)
+        except Exception as error:  # noqa: BLE001 — instrumentation isolates itself
+            failures.note("routing_runtime.outcome", error,
+                          detail="route outcome recorder failed")
 
     def _shared_caps(self) -> dict:
         """Expose only capabilities shared by every selectable model."""
@@ -194,13 +224,16 @@ class RoutedLLM:
             produced = 0
             request_recorded = False
             announced = False
+            started = time.monotonic()
+            route_tokens = 0
             try:
                 async for event in client.chat(messages, tools, **kwargs):
                     usage = event.get("usage") if isinstance(event, dict) else None
                     if isinstance(usage, dict):
-                        request_recorded, announced = await self._record_usage(
+                        request_recorded, announced, used = await self._record_usage(
                             route, usage, request_recorded, announced
                         )
+                        route_tokens += used
                         continue
                     if produced == 0:
                         if not request_recorded:
@@ -212,8 +245,12 @@ class RoutedLLM:
                     produced += 1
                     yield event
             except asyncio.CancelledError:
+                self._record_outcome(route, completed=False, started=started,
+                                     tokens=route_tokens)
                 raise
             except Exception as error:                     # noqa: BLE001
+                self._record_outcome(route, completed=False, started=started,
+                                     tokens=route_tokens)
                 if produced:
                     self._note(f"{route.provider} dropped mid-answer — not "
                                "switching, or the reply would repeat or "
@@ -226,10 +263,14 @@ class RoutedLLM:
                 # An empty answer from the provider is treated as a failed turn
                 # so the ladder advances to the next candidate route instead of
                 # dropping the conversation in silence.
+                self._record_outcome(route, completed=False, started=started,
+                                     tokens=route_tokens)
                 self._note(f"{route.provider} returned an empty answer — falling back")
                 last_error = RuntimeError(f"{route.provider} returned an empty answer")
                 self._rest(route, last_error)
                 continue
+            self._record_outcome(route, completed=True, started=started,
+                                 tokens=route_tokens)
             return
 
         if last_error is not None:
@@ -238,7 +279,8 @@ class RoutedLLM:
                       "check ENGINE & PROVIDERS")
 
     async def _record_usage(self, route: Route, usage: dict,
-                            request_recorded: bool, announced: bool) -> tuple[bool, bool]:
+                            request_recorded: bool, announced: bool) -> tuple[bool, bool, int]:
+        """Record provider usage; also returns the attempt's token total for #167."""
         input_tokens, output_tokens, total_tokens, units = _usage_counts(usage)
         cost_result = await asyncio.to_thread(
             self.table.record_use, route, 0 if request_recorded else 1,
@@ -251,7 +293,7 @@ class RoutedLLM:
                 self._log("SYS: Cost warning callback failed.")
         if not announced:
             self._announce(route)
-        return True, True
+        return True, True, total_tokens
 
     def _announce(self, route: Route) -> None:
         message = f"ROUTE: purpose=conversation model={route.describe()}"
