@@ -51,7 +51,7 @@ def run_radar_cycle(radar_path=RADAR_PATH, recorder=None,
     """One ingest->persist cycle. Returns a report dict.
 
     report: {"loaded": bool, "saved": bool, "new": [finding dicts],
-             "signals": int}
+             "signals": int, "metrics": radar.metrics() snapshot}
     `announce(finding)` is called once per NEW finding (the surfacing
     hook — player/voice/log); its failures never fail the cycle.
     """
@@ -73,8 +73,39 @@ def run_radar_cycle(radar_path=RADAR_PATH, recorder=None,
         "loaded": loaded,
         "saved": saved,
         "signals": len(signals),
+        "metrics": radar.metrics(),
         "new": [f.to_dict() if hasattr(f, "to_dict") else {
             "fingerprint": f.fingerprint, "kind": f.kind,
             "subject": f.subject, "detail": f.detail, "score": f.score,
         } for f in fresh],
     }
+
+
+def _lifecycle(radar_path, fingerprint, verb, *args) -> bool:
+    """Load the persisted radar, apply one lifecycle verb, save it back.
+
+    False when the fingerprint is unknown or the store cannot be
+    loaded/saved — the caller (inbox dismissal, a CLI) hears the
+    honest answer instead of a pretend success.
+    """
+    radar = load_radar(radar_path)
+    if radar is None:
+        return False
+    if not getattr(radar, verb)(fingerprint, *args):
+        return False
+    return save_radar(radar, radar_path)
+
+
+def dismiss_finding(radar_path, fingerprint) -> bool:
+    """Owner rejected this finding: it never surfaces again while known."""
+    return _lifecycle(radar_path, fingerprint, "dismiss")
+
+
+def resolve_finding(radar_path, fingerprint) -> bool:
+    """Finding handled elsewhere: suppressed like a dismissal."""
+    return _lifecycle(radar_path, fingerprint, "resolve")
+
+
+def snooze_finding(radar_path, fingerprint, until: float) -> bool:
+    """Quiet this fingerprint until *until* (epoch seconds), then re-surface."""
+    return _lifecycle(radar_path, fingerprint, "snooze", float(until))

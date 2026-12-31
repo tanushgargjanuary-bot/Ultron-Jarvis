@@ -47,6 +47,7 @@ class StepStatus(str, Enum):
     FAILED = "failed"
     SKIPPED = "skipped"
     RETRYING = "retrying"
+    CANCELLED = "cancelled"
 
 
 @dataclass
@@ -915,7 +916,8 @@ class AutonomousPlanner:
         )
 
     def execute_dag(self, nodes, *, task_id: str = "plan", completed=(),
-                    parallel: bool = True, persist_checkpoints: bool = True):
+                    parallel: bool = True, persist_checkpoints: bool = True,
+                    cancel_event=None):
         """Run a validated task DAG through this planner's registry (#163).
 
         The planner's sequential loop stays the default path; this wires
@@ -963,12 +965,13 @@ class AutonomousPlanner:
             run_tool, contracts=contracts, verifier=verifier,
             auth_registry=self.auth_registry,
             completed=completed, task_id=task_id, parallel=parallel,
+            cancel_event=cancel_event,
             on_checkpoint=on_checkpoint if persist_checkpoints else None)
         return executor.run(nodes)
 
     def execute_plan(self, plan, *, task_id: str | None = None,
                      parallel: bool = False, persist_checkpoints: bool = True,
-                     completed=()):
+                     completed=(), cancel_event=None):
         """Run a brain-generated Plan on the durable DAG executor (#163).
 
         This is the loop-unification seam: the sequential loop and the
@@ -998,7 +1001,7 @@ class AutonomousPlanner:
         result = self.execute_dag(
             nodes, task_id=task_id or (plan.goal or "plan"),
             parallel=parallel, persist_checkpoints=persist_checkpoints,
-            completed=completed)
+            completed=completed, cancel_event=cancel_event)
         for step in plan.steps:
             status = result.statuses.get(str(step.step_id))
             if status == "completed":
@@ -1007,6 +1010,8 @@ class AutonomousPlanner:
                 step.status = StepStatus.FAILED
             elif status == "blocked":
                 step.status = StepStatus.SKIPPED
+            elif status == "cancelled":
+                step.status = StepStatus.CANCELLED
         plan.success = bool(result.ok)
         plan.is_completed = bool(result.statuses) and all(
             s in ("completed", "failed", "blocked", "unverified",

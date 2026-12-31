@@ -10,6 +10,7 @@ a resumed run never re-runs completed work.
 from __future__ import annotations
 
 import json
+import threading
 import unittest
 
 from core.auth_context import AuthRegistry
@@ -17,6 +18,7 @@ from core.capability_contract import CapabilityContract
 from custom_jarvis.task_dag import TaskNode
 from custom_jarvis.task_dag_executor import (
     BLOCKED,
+    CANCELLED,
     COMPLETED,
     FAILED,
     OUTCOME_UNKNOWN,
@@ -179,6 +181,89 @@ class DagExecutorTests(unittest.TestCase):
             [node("a"), node("b", ["a"]), node("c", ["a"]), node("d", ["b", "c"])])
         self.assertTrue(result.ok)
         self.assertEqual(sorted(rec.calls), ["a", "b", "c", "d"])
+
+
+class DagCancellationTests(unittest.TestCase):
+    """#163: cancel starts no new work and never rewrites real outcomes."""
+
+    def test_preset_cancel_runs_nothing(self):
+        rec = Recorder()
+        cancel = threading.Event()
+        cancel.set()
+        result = DagExecutor(rec, cancel_event=cancel).run(
+            [node("a"), node("b", ["a"])])
+        self.assertEqual(rec.calls, [])
+        self.assertEqual(result.statuses, {"a": CANCELLED, "b": CANCELLED})
+        self.assertTrue(result.cancelled)
+        self.assertFalse(result.ok)
+
+    def test_cancel_mid_run_stops_later_nodes(self):
+        cancel = threading.Event()
+
+        def first(_nd):
+            cancel.set()
+            return True
+
+        rec = Recorder({"a": first})
+        result = DagExecutor(rec, cancel_event=cancel).run(
+            [node("a"), node("b", ["a"]), node("c", ["b"])])
+        self.assertEqual(rec.calls, ["a"])
+        self.assertEqual(result.statuses["a"], COMPLETED)
+        self.assertEqual(result.statuses["b"], CANCELLED)
+        self.assertEqual(result.statuses["c"], CANCELLED)
+        self.assertTrue(result.cancelled)
+        self.assertFalse(result.ok)
+
+    def test_cancel_between_attempts_prevents_retry(self):
+        cancel = threading.Event()
+
+        def fail_once(_nd):
+            cancel.set()
+            return False
+
+        rec = Recorder({"a": fail_once})
+        result = DagExecutor(rec, cancel_event=cancel).run(
+            [node("a", idempotent=True, max_attempts=3)])
+        self.assertEqual(rec.calls, ["a"])          # no blind retry
+        self.assertEqual(result.statuses["a"], CANCELLED)
+        self.assertEqual(result.attempts["a"], 1)
+
+    def test_in_flight_node_reports_its_real_outcome(self):
+        started = threading.Event()
+        release = threading.Event()
+        cancel = threading.Event()
+
+        def blocking(_nd):
+            started.set()
+            release.wait(10)
+            return True
+
+        rec = Recorder({"a": blocking})
+        holder = {}
+        thread = threading.Thread(
+            target=lambda: holder.setdefault(
+                "r", DagExecutor(rec, cancel_event=cancel).run([node("a")])))
+        thread.start()
+        self.assertTrue(started.wait(10))
+        cancel.set()
+        release.set()
+        thread.join(10)
+        result = holder["r"]
+        # Work already running when cancel landed finished truthfully;
+        # nothing was stopped, so nothing claims to be cancelled.
+        self.assertEqual(result.statuses["a"], COMPLETED)
+        self.assertFalse(result.cancelled)
+        self.assertTrue(result.ok)
+
+    def test_cancelled_nodes_stay_pending_in_plan_record(self):
+        from custom_jarvis.task_dag_executor import plan_record_from_checkpoint
+
+        cancel = threading.Event()
+        cancel.set()
+        nodes = [node("a")]
+        result = DagExecutor(Recorder(), cancel_event=cancel).run(nodes)
+        record = plan_record_from_checkpoint(result.to_checkpoint(), nodes)
+        self.assertEqual(record["steps"][0]["status"], "pending")
 
 
 if __name__ == "__main__":

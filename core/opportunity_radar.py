@@ -41,6 +41,8 @@ _TIME = re.compile(r"\b\d{4}-\d{2}-\d{2}(?:[t ]\d{2}:\d{2}(?::\d{2})?"
                    r"(?:\.\d+)?(?:z|[+-]\d{2}:?\d{2})?)?\b")
 _LINE_REF = re.compile(r"(?::\d+)+$")
 
+_FINDING_STATUSES = frozenset({"active", "dismissed", "snoozed", "resolved"})
+
 
 def normalize(text: str) -> str:
     """Strip volatile tokens so reruns of one failure match themselves."""
@@ -83,6 +85,20 @@ def _float_or(value, default: float) -> float:
         return default
 
 
+def _int_or(value, default: int) -> int:
+    """int(value) when parseable and non-negative, else *default*."""
+    try:
+        return max(0, int(value))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+def _status_or(value) -> str:
+    """A Finding status from stored data; anything unknown reads active."""
+    status = str(value or "active")
+    return status if status in _FINDING_STATUSES else "active"
+
+
 def fingerprint(signal: Signal) -> str:
     """Stable identity for a signal across reruns and repolls."""
     payload = "|".join([
@@ -106,6 +122,11 @@ class Finding:
     first_seen: float = 0.0
     last_seen: float = 0.0
     sources: set = field(default_factory=set)
+    # Lifecycle (#172): active findings may surface; dismissed/resolved
+    # never surface again while known; snoozed stay quiet until
+    # snoozed_until, then surface once as a fresh finding.
+    status: str = "active"
+    snoozed_until: float = 0.0
 
     def to_dict(self) -> dict:
         return {
@@ -118,6 +139,8 @@ class Finding:
             "first_seen": self.first_seen,
             "last_seen": self.last_seen,
             "sources": sorted(self.sources),
+            "status": self.status,
+            "snoozed_until": self.snoozed_until,
         }
 
     @classmethod
@@ -139,6 +162,8 @@ class Finding:
                 first_seen=float(row.get("first_seen") or 0.0),
                 last_seen=float(row.get("last_seen") or 0.0),
                 sources={str(s) for s in (row.get("sources") or [])},
+                status=_status_or(row.get("status")),
+                snoozed_until=float(row.get("snoozed_until") or 0.0),
             )
         except (TypeError, ValueError, OverflowError):
             return None
@@ -152,6 +177,12 @@ class Radar:
         self.min_score = float(min_score)
         self.window_s = float(window_s)
         self._known: dict[str, Finding] = {}
+        # Lifetime counters (#172 metrics): every signal seen, every
+        # finding surfaced, every repeat folded silently into a known
+        # fingerprint. Persisted with the snapshot.
+        self._signals_seen = 0
+        self._surfaced = 0
+        self._folded = 0
 
     def ingest(self, signals, now: float | None = None) -> list[Finding]:
         """Fold signals in; return only new, above-threshold findings.
@@ -163,15 +194,36 @@ class Radar:
         stamp = time.time() if now is None else float(now)
         fresh: list[Finding] = []
         for signal in signals:
+            self._signals_seen += 1
             fp = fingerprint(signal)
             known = self._known.get(fp)
-            if known is not None and stamp - known.last_seen <= self.window_s:
+            if known is not None:
+                previous_seen = known.last_seen
                 known.count += 1
                 known.last_seen = stamp
                 known.score = max(known.score, signal.score)
                 if signal.source:
                     known.sources.add(signal.source)
-                continue
+                if known.status in ("dismissed", "resolved"):
+                    # The owner already answered this fingerprint; a
+                    # repeat observation updates the count, never the
+                    # surfacing. Suppression lasts while the finding is
+                    # known (the store caps by score, as documented).
+                    self._folded += 1
+                    continue
+                snooze_expired = (known.status == "snoozed"
+                                  and stamp >= known.snoozed_until)
+                if known.status == "snoozed" and not snooze_expired:
+                    self._folded += 1
+                    continue
+                if not snooze_expired \
+                        and stamp - previous_seen <= self.window_s:
+                    self._folded += 1
+                    continue
+                # Window lapsed, or a snooze expired: surface once more
+                # as a fresh finding (fresh count), exactly like a
+                # first sighting. A snooze is the owner's own timer, so
+                # its expiry surfaces regardless of the dedupe window.
             finding = Finding(
                 fingerprint=fp,
                 kind=signal.kind,
@@ -186,6 +238,7 @@ class Radar:
             self._known[fp] = finding
             if finding.score >= self.min_score:
                 fresh.append(finding)
+                self._surfaced += 1
         fresh.sort(key=lambda f: (-f.score, f.subject))
         return fresh
 
@@ -194,12 +247,63 @@ class Radar:
         return sorted(self._known.values(),
                       key=lambda f: (-f.score, f.subject))
 
+    # -- lifecycle (#172: one dismissal/snooze mechanism) ---------------------
+
+    def _set_status(self, fp: str, status: str, snoozed_until: float = 0.0) -> bool:
+        finding = self._known.get(str(fp or ""))
+        if finding is None:
+            return False
+        finding.status = status
+        finding.snoozed_until = float(snoozed_until)
+        return True
+
+    def dismiss(self, fp: str) -> bool:
+        """The owner rejected this finding: never surface it again while known."""
+        return self._set_status(fp, "dismissed")
+
+    def resolve(self, fp: str) -> bool:
+        """Mark this finding handled elsewhere: suppressed like a dismissal."""
+        return self._set_status(fp, "resolved")
+
+    def snooze(self, fp: str, until: float) -> bool:
+        """Quiet this fingerprint until *until* (epoch seconds), then re-surface."""
+        return self._set_status(fp, "snoozed", snoozed_until=float(until))
+
+    def metrics(self) -> dict:
+        """Alert-quality counters, not raw volume (#172).
+
+        signals_seen/surfaced/folded are lifetime totals; the status
+        counts describe what the owner did with what surfaced
+        (dismissed = rejected noise, resolved = handled, snoozed =
+        deferred). A dismissed-heavy store is a producer problem the
+        next tuning round can see.
+        """
+        counts = {"active": 0, "dismissed": 0, "snoozed": 0, "resolved": 0}
+        for finding in self._known.values():
+            if finding.status in counts:
+                counts[finding.status] += 1
+        return {
+            "signals_seen": self._signals_seen,
+            "surfaced": self._surfaced,
+            "folded": self._folded,
+            "known": len(self._known),
+            "active": counts["active"],
+            "dismissed": counts["dismissed"],
+            "snoozed": counts["snoozed"],
+            "resolved": counts["resolved"],
+        }
+
     def to_dict(self) -> dict:
         """JSON-safe snapshot; findings capped at MAX_STORED_FINDINGS by score."""
         return {
             "min_score": self.min_score,
             "window_s": self.window_s,
             "findings": [f.to_dict() for f in self.known()[:MAX_STORED_FINDINGS]],
+            "counters": {
+                "signals_seen": self._signals_seen,
+                "surfaced": self._surfaced,
+                "folded": self._folded,
+            },
         }
 
     @classmethod
@@ -213,6 +317,11 @@ class Radar:
                 finding = Finding.from_dict(row)
                 if finding is not None:
                     radar._known[finding.fingerprint] = finding
+            counters = data.get("counters") or {}
+            if isinstance(counters, dict):
+                radar._signals_seen = _int_or(counters.get("signals_seen"), 0)
+                radar._surfaced = _int_or(counters.get("surfaced"), 0)
+                radar._folded = _int_or(counters.get("folded"), 0)
         return radar
 
 
