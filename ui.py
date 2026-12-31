@@ -5321,6 +5321,7 @@ class MainWindow(QMainWindow):
             QTimer.singleShot(6000, self._maybe_auto_check_updates)
         except Exception:  # noqa: BLE001, S110, B110
             pass
+        self._start_radar_timer()
 
     def _scale_step(self, direction: int):
         """Change the saved interface scale by one 5% step, and say so."""
@@ -8404,6 +8405,36 @@ class MainWindow(QMainWindow):
     def _on_clipboard_action(self, cmd: str):
         if self.on_text_command:
             threading.Thread(target=self.on_text_command, args=(cmd,), daemon=True).start()
+
+    # ── Opportunity radar (issue #172) ─────────────────────────────────────
+    def _start_radar_timer(self):
+        """Run one radar cycle every ten minutes on the Qt thread.
+
+        The cycle loads the persisted Radar, folds the process's own
+        failure notes through the producers (route degradation joins
+        when a live recorder is handed to the cycle), persists the
+        dedupe memory, and announces only NEW findings to the log.
+        A restart therefore never re-surfaces what was surfaced —
+        that guarantee lives in the store, not in this timer.
+        """
+        self._radar_timer = QTimer(self)
+        self._radar_timer.setInterval(10 * 60 * 1000)
+        self._radar_timer.timeout.connect(self._run_radar_cycle)
+        self._radar_timer.start()
+
+    def _run_radar_cycle(self):
+        from core import failures
+
+        def announce(finding):
+            self.write_log(f"Radar: {finding.subject} - {finding.detail}")
+
+        try:
+            from core.radar_schedule import run_radar_cycle
+
+            run_radar_cycle(failure_events=failures.recent(200),
+                            announce=announce)
+        except Exception as exc:  # noqa: BLE001 - a radar fault must not break the window
+            failures.note("ui.radar_cycle", exc)
 
     # ── Task inbox (issue #173) ──────────────────────────────────────────────
     def notify_task_event(self, event) -> None:

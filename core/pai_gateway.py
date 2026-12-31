@@ -26,6 +26,7 @@ to the transport.
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass, field
 
@@ -185,3 +186,110 @@ class PaiGateway:
             pack.items.append(item)
             total_chars += len(item.text)
         return pack
+
+
+# -- MCP transport adapter (#166) ----------------------------------------------
+#
+# PaiGateway speaks one transport verb: search(database_id, query) ->
+# record dicts. The canonical PAI service is reached in this codebase
+# through the MCP client (custom_jarvis.mcp_client.Client.call), whose
+# answers arrive flattened to {"text": ..., "is_error": ...}. This
+# adapter bridges the two shapes WITHOUT inventing a retrieval engine:
+# the server does the searching; we only map the database to the
+# server's tool, pass the query through, and decode the record list
+# out of whatever container the answer arrived in. Every failure —
+# unmapped database, dead client, undecodable answer — raises, and
+# PaiGateway turns that into an explicit per-category limitation. The
+# adapter never fabricates a record to fill a gap.
+
+
+def _records_from_payload(payload) -> list | None:
+    """Record list out of one decoded JSON value, or None: not records."""
+    if isinstance(payload, list):
+        return [row for row in payload if isinstance(row, dict)]
+    if isinstance(payload, dict):
+        for key in ("records", "results", "items", "data"):
+            rows = payload.get(key)
+            if isinstance(rows, list):
+                return [row for row in rows if isinstance(row, dict)]
+    return None
+
+
+def _records_from_mcp_result(result) -> list:
+    """Decode record dicts from an MCP client answer.
+
+    Accepts the shapes Client.call produces ({"text": <json>}) and
+    raw tools/call results (content blocks / structuredContent).
+    Anything else raises ValueError — an undecodable answer is a
+    limitation in the pack, never an invented record.
+    """
+    if isinstance(result, dict) and "text" in result and "content" not in result:
+        if result.get("is_error"):
+            raise RuntimeError("MCP search tool reported an error")
+        rows = _records_from_payload(_json_or_text(result.get("text")))
+        if rows is not None:
+            return rows
+        raise ValueError("MCP search answer carries no record list")
+    if isinstance(result, dict):
+        structured = result.get("structuredContent")
+        rows = _records_from_payload(structured)
+        if rows is not None:
+            return rows
+        texts = [str(item.get("text") or "")
+                 for item in (result.get("content") or [])
+                 if isinstance(item, dict) and item.get("type") == "text"]
+        for text in texts:
+            rows = _records_from_payload(_json_or_text(text))
+            if rows is not None:
+                return rows
+    rows = _records_from_payload(result)
+    if rows is not None:
+        return rows
+    raise ValueError("unrecognised MCP search result shape")
+
+
+def _json_or_text(text):
+    text = str(text or "").strip()
+    if text.startswith(("{", "[")):
+        try:
+            return json.loads(text)
+        except ValueError:
+            return text
+    return text
+
+
+class McpSearchTransport:
+    """PaiGateway transport over an MCP client (#166, read-only).
+
+    `tool_by_database` maps each PAI database id to the MCP tool that
+    searches it; the tool receives {"database_id", "query"} arguments.
+    The client is any object with call(tool, arguments) — the real
+    custom_jarvis.mcp_client.Client, or a test double. A missing
+    client (service not configured) raises on every search, which the
+    gateway reports as a limitation per category.
+    """
+
+    def __init__(self, client, tool_by_database: dict) -> None:
+        self._client = client
+        self._tools = {str(k): str(v) for k, v in (tool_by_database or {}).items()}
+
+    def search(self, database_id, query):
+        if self._client is None:
+            raise RuntimeError("PAI MCP client is not configured")
+        tool = self._tools.get(str(database_id))
+        if not tool:
+            raise LookupError(f"no MCP tool mapped for database {database_id}")
+        call = getattr(self._client, "call", None) or getattr(
+            self._client, "call_tool", None)
+        if call is None:
+            raise TypeError("MCP client exposes neither call() nor call_tool()")
+        result = call(tool, {"database_id": str(database_id),
+                             "query": str(query or "")})
+        return _records_from_mcp_result(result)
+
+
+def pai_gateway_from_mcp(client, databases: dict, tool_by_database: dict,
+                         *, policy: GatewayPolicy | None = None) -> PaiGateway:
+    """Build the read-only gateway over an MCP transport in one step."""
+    return PaiGateway(McpSearchTransport(client, tool_by_database), databases,
+                      policy=policy)

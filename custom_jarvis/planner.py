@@ -47,6 +47,7 @@ class StepStatus(str, Enum):
     FAILED = "failed"
     SKIPPED = "skipped"
     RETRYING = "retrying"
+    CANCELLED = "cancelled"
 
 
 @dataclass
@@ -192,6 +193,7 @@ class AutonomousPlanner:
         gateway_timeout_s: float = 120.0,
         route_recorder=None,
         auth_registry=None,
+        task_event_sink=None,
     ):
         self.brain = brain or JarvisBrain()
         self.tool_registry = tool_registry or default_tool_registry
@@ -214,6 +216,11 @@ class AutonomousPlanner:
         # plan, the route attempts that served it are marked verified in
         # the recorder (window = this run's span). None = no marking.
         self.route_recorder = route_recorder
+        # Issue #173: optional sink for task-inbox events. execute_dag
+        # announces each finished run (one_notice per run) to this
+        # callable with a core.task_inbox event dict; hosts wire
+        # JarvisUI.notify_task_event here. None = no announcements.
+        self.task_event_sink = task_event_sink
         if route_through_gateway:
             # Issue #162: execute planner tools via core.tool_gateway
             # (ExecutionContext, timeout, audit) behind the same
@@ -915,7 +922,8 @@ class AutonomousPlanner:
         )
 
     def execute_dag(self, nodes, *, task_id: str = "plan", completed=(),
-                    parallel: bool = True, persist_checkpoints: bool = True):
+                    parallel: bool = True, persist_checkpoints: bool = True,
+                    cancel_event=None):
         """Run a validated task DAG through this planner's registry (#163).
 
         The planner's sequential loop stays the default path; this wires
@@ -963,12 +971,46 @@ class AutonomousPlanner:
             run_tool, contracts=contracts, verifier=verifier,
             auth_registry=self.auth_registry,
             completed=completed, task_id=task_id, parallel=parallel,
+            cancel_event=cancel_event,
             on_checkpoint=on_checkpoint if persist_checkpoints else None)
-        return executor.run(nodes)
+        result = executor.run(nodes)
+        self._emit_task_event(result, task_id)
+        return result
+
+    def _emit_task_event(self, result, task_id) -> None:
+        """Announce one finished DAG run to the task inbox (#173).
+
+        The notice is built with the same honest rollup the inbox
+        renders (core.task_inbox.notice_from_dag_result). This path has
+        no independent whole-goal check, so a clean run lands as
+        completed-unverified (nodes were verified where they demanded
+        postconditions; the goal as a whole was not independently
+        checked) — never upgraded to verified on tool results alone.
+        Anything the cancel/failure paths stopped says so. A broken
+        sink is noted and swallowed — announcing must never change
+        the run's result.
+        """
+        if self.task_event_sink is None:
+            return
+        try:
+            from core.task_inbox import notice_from_dag_result
+
+            notice = notice_from_dag_result(str(task_id), str(task_id), result)
+            self.task_event_sink({
+                "task_id": notice.task_id,
+                "state": notice.state.value,
+                "title": notice.title,
+                "detail": notice.detail,
+                "evidence": list(notice.evidence),
+            })
+        except Exception as exc:  # noqa: BLE001 - announcing must not fail the run
+            from core import failures
+
+            failures.note("planner.task_event", exc)
 
     def execute_plan(self, plan, *, task_id: str | None = None,
                      parallel: bool = False, persist_checkpoints: bool = True,
-                     completed=()):
+                     completed=(), cancel_event=None):
         """Run a brain-generated Plan on the durable DAG executor (#163).
 
         This is the loop-unification seam: the sequential loop and the
@@ -998,7 +1040,7 @@ class AutonomousPlanner:
         result = self.execute_dag(
             nodes, task_id=task_id or (plan.goal or "plan"),
             parallel=parallel, persist_checkpoints=persist_checkpoints,
-            completed=completed)
+            completed=completed, cancel_event=cancel_event)
         for step in plan.steps:
             status = result.statuses.get(str(step.step_id))
             if status == "completed":
@@ -1007,6 +1049,8 @@ class AutonomousPlanner:
                 step.status = StepStatus.FAILED
             elif status == "blocked":
                 step.status = StepStatus.SKIPPED
+            elif status == "cancelled":
+                step.status = StepStatus.CANCELLED
         plan.success = bool(result.ok)
         plan.is_completed = bool(result.statuses) and all(
             s in ("completed", "failed", "blocked", "unverified",

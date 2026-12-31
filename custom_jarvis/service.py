@@ -103,7 +103,8 @@ class CustomService:
     `approve`, which asks the user on the screen.
     """
 
-    def __init__(self, data_dir: Path | None = None, approval=None):
+    def __init__(self, data_dir: Path | None = None, approval=None,
+                 task_event_sink=None):
         if data_dir is None:
             from core.paths import state_dir
             data_dir = state_dir()
@@ -179,6 +180,7 @@ class CustomService:
         self.planner = AutonomousPlanner(
             brain=brain, tool_registry=self.control, verbose=False,
             route_through_gateway=True, route_recorder=LIVE_RECORDER,
+            task_event_sink=task_event_sink,
         )
         self.planner.metacog = self.metacog
         self.planner.governor = self.governor

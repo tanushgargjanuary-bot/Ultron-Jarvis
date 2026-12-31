@@ -40,6 +40,15 @@ class PanelSourceTests(unittest.TestCase):
         # The JarvisUI wrapper is documented thread-safe (code_checks scans).
         self.assertIn('"""Thread-safe: report a runtime task event', UI_SRC)
 
+    def test_radar_timer_is_wired_into_the_window(self):
+        # #172: the cycle runs on a Qt timer from the window itself, and
+        # announces through the log — the persisted store, not the
+        # timer, guarantees nothing resurfaces after a restart.
+        self.assertIn("def _start_radar_timer(self):", UI_SRC)
+        self.assertIn("self._start_radar_timer()", UI_SRC)
+        self.assertIn("run_radar_cycle(failure_events=failures.recent(200),",
+                      UI_SRC)
+
     def test_panel_has_no_runtime_authority(self):
         # The panel marks the view model only — no cancel/approve/start.
         panel_src = UI_SRC.split("class TaskInboxPanel")[1]
