@@ -25,9 +25,11 @@ that makes the divergence mechanical instead of anecdotal:
   or missing required arguments refuse before any handler runs.
 
 Enforcement now runs in the planner loop (custom_jarvis/planner.py
-pre-flight before ToolRegistry.execute) and in the task-DAG executor
-(custom_jarvis/task_dag_executor.py); routing planner execution
-through ToolGateway itself remains open. See
+pre-flight before execution, and planner execution routes through
+ToolGateway by class default) and in the task-DAG executor
+(custom_jarvis/task_dag_executor.py). contracts_by_source /
+source_coverage / name_collisions map every capability source
+(inline/action/plugin/bridge/registry/mcp) as data. See
 docs/CAPABILITY_CONTRACT_MAP.md.
 """
 
@@ -103,6 +105,94 @@ def contracts_from_registry(tools) -> dict[str, CapabilityContract]:
         out[name] = CapabilityContract(name=name, kind="registry",
                                        required_args=required)
     return out
+
+
+def contracts_from_mcp(tools) -> dict[str, CapabilityContract]:
+    """Contracts from MCP tool declarations (name/description/parameters).
+
+    MCP rows arrive as the gateway's mcp_tools values: each carries a
+    JSON-Schema-shaped `parameters` mapping, exactly like registry
+    rows — so required arguments are knowable, while safety flags stay
+    unknown (an MCP server's word is not evidence it is read-only).
+    """
+    out: dict[str, CapabilityContract] = {}
+    for tool in tools or ():
+        if not isinstance(tool, dict):
+            continue
+        name = str(tool.get("name") or "")
+        if not name:
+            continue
+        params = tool.get("parameters") or {}
+        required = tuple(params.get("required") or ()) \
+            if isinstance(params, dict) else ()
+        out[name] = CapabilityContract(
+            name=name, kind="mcp", required_args=required)
+    return out
+
+
+# Every capability source the contract covers (issue #162): the map is
+# complete only when all six build contracts.
+SOURCE_KINDS = ("inline", "action", "plugin", "bridge", "registry", "mcp")
+
+
+def contracts_by_source(catalog_entries=(), registry_tools=(),
+                        mcp_tools=()) -> dict[str, dict[str, CapabilityContract]]:
+    """Contracts grouped by source kind, from the three existing sources.
+
+    Catalog entries fan out to inline/action/plugin/bridge by their own
+    declared kind; the planner registry is `registry`; MCP declarations
+    are `mcp`. Kinds with no tools map to {} — present, never invented.
+    """
+    catalog = contracts_from_catalog(catalog_entries)
+    grouped: dict[str, dict[str, CapabilityContract]] = {
+        kind: {} for kind in SOURCE_KINDS}
+    for contract in catalog.values():
+        grouped.setdefault(contract.kind, {})[contract.name] = contract
+    grouped["registry"] = contracts_from_registry(registry_tools)
+    grouped["mcp"] = contracts_from_mcp(mcp_tools)
+    return grouped
+
+
+def source_coverage(grouped: dict) -> dict:
+    """Measured contract poverty per source (issue #162 map, as data).
+
+    For each source kind: how many capabilities, how many declare
+    required arguments, how many have KNOWN safety flags, how many
+    name a postcondition verifier. Unknown stays unknown — this
+    report exists so the gaps are numbers, not anecdotes.
+    """
+    report = {}
+    for kind in SOURCE_KINDS:
+        contracts = (grouped or {}).get(kind) or {}
+        rows = list(contracts.values()) if isinstance(contracts, dict) \
+            else list(contracts)
+        report[kind] = {
+            "count": len(rows),
+            "with_required_args": sum(
+                1 for c in rows if c.required_args),
+            "read_only_known": sum(
+                1 for c in rows if c.read_only is not None),
+            "idempotent_known": sum(
+                1 for c in rows if c.idempotent is not None),
+            "with_verifier": sum(1 for c in rows if c.verifier),
+        }
+    return report
+
+
+def name_collisions(grouped: dict) -> dict:
+    """Capability names claimed by more than one source kind.
+
+    A name in two sources is not automatically a bug (the planner's
+    `read_file` and the catalog's may be one tool seen twice), but it
+    must be visible: enforcement differs per path, so a collision is
+    where contract drift hides.
+    """
+    seen: dict[str, list[str]] = {}
+    for kind, contracts in (grouped or {}).items():
+        for name in contracts or {}:
+            seen.setdefault(str(name), []).append(kind)
+    return {name: sorted(kinds) for name, kinds in sorted(seen.items())
+            if len(kinds) > 1}
 
 
 def parity_report(catalog: dict, registry: dict) -> ParityReport:

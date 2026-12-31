@@ -909,6 +909,40 @@ class _BrowserSession:
         page = await self._get_page()
         return page.url
 
+    async def save_artifact(self, workspace, filename=None,
+                            expected_sections=()) -> str:
+        """Save the current page as a verified artifact (issue #170).
+
+        The page HTML, its URL and title are captured into the approved
+        workspace by core.browser_artifact (provenance manifest beside
+        the file), then the saved artifact is REOPENED and verified:
+        hash against the manifest plus any expected sections. The reply
+        distinguishes saved-and-verified from saved-but-unverified —
+        a write alone is never reported as proof.
+        """
+        from core.browser_artifact import save_browser_artifact, verify_browser_artifact
+
+        page = await self._get_page()
+        try:
+            html = await page.content()
+            title = await page.title()
+        except Exception as e:  # noqa: BLE001 - capture boundary; reported to caller  # pylint: disable=broad-exception-caught
+            return f"Could not capture page for artifact: {e}"
+        try:
+            manifest = save_browser_artifact(
+                html=html, url=page.url, workspace=workspace,
+                title=title, filename=filename)
+        except ValueError as e:
+            return f"Artifact not saved: {e}"
+        check = verify_browser_artifact(
+            manifest.path, expected_sections=expected_sections)
+        if check["ok"]:
+            return (f"Saved artifact {manifest.path} from "
+                    f"{manifest.source_url} (sha256 verified on reopen).")
+        missing = ", ".join(check["missing_sections"]) or "hash mismatch"
+        return (f"Saved artifact {manifest.path} from {manifest.source_url}, "
+                f"but verification failed: {missing}.")
+
     async def fill_form(self, fields: dict) -> str:
         """Fill several fields given as selector and value pairs, clearing each first, and report a
         tick or a cross for each.
@@ -1149,9 +1183,11 @@ def browser_control(
 
     `switch`, `list_browsers`, `close_all` and `close` act on the sessions. `go_to`, `search` and
     `new_tab` may start a browser, with a time limit. The other actions (`click`, `type`, `scroll`,
-    `fill_form`, `smart_click`, `smart_type`, `get_text`, `get_url`, `press`, `close_tab`,
-    `screenshot`, `back`, `forward`, `reload`) drive the page of the active session. Always returns
-    a string, which is also logged to the player.
+    `fill_form`, `smart_click`, `smart_type`, `get_text`, `get_url`, `save_artifact`, `press`,
+    `close_tab`, `screenshot`, `back`, `forward`, `reload`) drive the page of the active session.
+    `save_artifact` writes the current page into an explicit workspace with a provenance manifest
+    and verifies it by reopening (issue #170). Always returns a string, which is also logged to
+    the player.
     """
     params  = parameters or {}
     action  = str(params.get("action") or "").lower().strip()
@@ -1256,6 +1292,14 @@ def browser_control(
             result = sess.run(sess.get_text())
         elif action == "get_url":
             result = sess.run(sess.get_url())
+        elif action == "save_artifact":
+            workspace = params.get("workspace")
+            if not workspace:
+                result = "save_artifact needs an explicit workspace directory."
+            else:
+                result = sess.run(sess.save_artifact(
+                    workspace, params.get("filename"),
+                    tuple(params.get("expected_sections") or ())))
         elif action == "press":
             result = sess.run(sess.press(params.get("key", "Enter")))
         elif action == "close_tab":
@@ -1274,7 +1318,7 @@ def browser_control(
     except concurrent.futures.TimeoutError:
         failures.note(f"browser_control.{action}", "timed out after 60 seconds")
         result = f"Browser action '{action}' timed out (60s)."
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - deliberate outer boundary, noted below  # pylint: disable=broad-exception-caught
         failures.note(f"browser_control.{action}", e)
         result = f"Browser error ({action}): {e}"
 
@@ -1362,6 +1406,22 @@ TOOL = {
             "path": {
                 "type": "STRING",
                 "description": "Save path for screenshot"
+            },
+            "workspace": {
+                "type": "STRING",
+                "description": "For save_artifact: existing directory the page "
+                               "artifact (with provenance manifest) is written into"
+            },
+            "filename": {
+                "type": "STRING",
+                "description": "For save_artifact: bare artifact filename "
+                               "(default: slug of the page title)"
+            },
+            "expected_sections": {
+                "type": "ARRAY",
+                "items": {"type": "STRING"},
+                "description": "For save_artifact: text sections the reopened "
+                               "artifact must contain to count as verified"
             },
             "incognito": {
                 "type": "BOOLEAN",

@@ -186,3 +186,32 @@ wraps one side leaves the other's tools unenforced.
 - **Protected `scripts/proof_gate.py` untouched.** The #174 gate
   consumes `core/e2e_proof.py` only via an owner-applied proposal
   hunk, like the other protected-path proposals.
+
+## Enforcement on every path (2026-12-31)
+
+- **Planner loops through the gateway by default (#162).**
+  `AutonomousPlanner(route_through_gateway=True)` is now the class
+  default, so planner steps execute via `core.tool_gateway`
+  (ExecutionContext, args digest, timeout, audit) behind the same
+  ToolResult surface. The planner-loop contract pre-flight
+  (`validate_call`) still runs first.
+- **Gateway re-validates authorization at dispatch (#164).**
+  `ToolGateway(auth_validator=...)` refuses dispatch when a presented
+  `AuthorizationContext` does not validate for that
+  capability/action/args — checked before the handler runs, before
+  any outcome telemetry. With a validator injected, presenting a
+  context that is absent from the registry is refused outright.
+  `main._build_gateway` wires `core.custom_gate.validate_auth_context`.
+- **DAG nodes are authorized per node (#164).** `execute_dag` passes
+  the planner-owned `AuthRegistry` to `DagExecutor`, which
+  mints+validates a context bound to (tool, args) before every node;
+  revocation by task refuses the node before its tool runs.
+- **Every capability source now builds contracts (#162).**
+  `contracts_from_mcp` covers MCP declarations (kind `mcp`, required
+  args knowable, safety flags unknown). `contracts_by_source` groups
+  all six kinds (inline/action/plugin/bridge from the catalog,
+  registry, mcp); `source_coverage` measures per-source poverty —
+  counts, required-args declared, safety flags known, verifiers set —
+  and `name_collisions` surfaces names claimed by more than one
+  source. Unknown remains unknown everywhere: coverage numbers make
+  the gaps visible instead of papering over them.

@@ -396,6 +396,11 @@ class RoutingTable:
     allow_paid_fallback: bool = False
     allow_data_sharing_fallback: bool = False
     allow_local_fallback: bool = False
+    # Issue #167: measured routing. When a scorecard (RouteRecorder) is
+    # wired, choose() prefers the already-allowed route with the lowest
+    # measured cost per VERIFIED success. None = configured order only.
+    scorecard: object | None = None
+    scorecard_min_verified: int = 3
 
     # ── configuration ───────────────────────────────────────────────────────
     def add_provider(self, provider: Provider) -> Provider:
@@ -457,8 +462,13 @@ class RoutingTable:
         Raises `Refusal`, with a sentence fit to be spoken, when nothing is available: every route
         is exhausted, or the only fallbacks left would cost money, share the data or run here
         without permission.
+
+        With a scorecard wired (issue #167), candidates that are already
+        allowed are reordered by measured cost per verified success —
+        measurement orders consent-approved options, never overrides
+        consent or quota.
         """
-        options = self.candidates(purpose)
+        options = self._measured_first(self.candidates(purpose), purpose)
         if not options:
             raise Refusal(
                 "no provider is available for this request — every route is "
@@ -466,6 +476,45 @@ class RoutingTable:
                 "the data, or run on this machine without permission"
             )
         return options[0]
+
+    def _measured_first(self, options: list[Route],
+                        purpose: Purpose | str) -> list[Route]:
+        """Measured-cost-per-verified ordering over allowed candidates.
+
+        Routes with at least `scorecard_min_verified` independently
+        verified successes come first, cheapest verified success first;
+        everything else keeps its configured order after them. No
+        scorecard, no data, or a broken recorder -> configured order,
+        unchanged. Consent/quota filtering already happened in
+        candidates(); this only reorders what remains.
+        """
+        recorder = self.scorecard
+        if recorder is None or len(options) < 2:
+            return options
+        try:
+            from core.route_scorecard import rank
+
+            ranked, _insufficient = rank(
+                recorder.summarise(), Purpose(purpose).value,
+                min_verified=self.scorecard_min_verified)
+        except Exception:  # noqa: BLE001 - measurement must never break routing
+            return options
+        if not ranked:
+            return options
+
+        def matches(route: Route, stats) -> bool:
+            if route.provider.lower() != str(stats.provider).lower():
+                return False
+            return (route.model == stats.model
+                    or not route.model or not stats.model)
+
+        ordered: list[Route] = []
+        for stats in ranked:
+            for route in options:
+                if route not in ordered and matches(route, stats):
+                    ordered.append(route)
+        ordered.extend(route for route in options if route not in ordered)
+        return ordered
 
     def record_use(self, route: Route, requests: int = 1, tokens: int = 0,
                    input_tokens: int = 0, output_tokens: int = 0,
