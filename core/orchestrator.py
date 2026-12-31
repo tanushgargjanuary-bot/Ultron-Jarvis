@@ -124,15 +124,24 @@ class PipelineEngine:
     """STT -> LLM -> TTS, wearing the Live session's interface."""
 
     def __init__(self, llm, stt=None, tts=None, *, config=None,
-                 log=None, history_chars: int = _DEFAULT_HISTORY_CHARS):
+                 log=None, history_chars: int = _DEFAULT_HISTORY_CHARS,
+                 barge_in: bool = True):
         self._llm = llm
         self._stt = stt
         self._tts = tts
         # Generation-bound turn authority (issue #168): interrupt() stops
         # playback AND cancels the generation through this controller, and
-        # _speak drops chunks from superseded generations. Detection of
-        # speech over playback stays the engine's job — barge_in below
-        # remains False until an adapter can honestly say otherwise.
+        # _speak drops chunks from superseded generations. Speech-over-
+        # playback DETECTION is _check_barge_in below: while SPEAKING,
+        # sustained mic level above an adaptive floor interrupts. It needs
+        # numpy for the level math; without it, honestly unavailable.
+        try:
+            import numpy  # noqa: F401
+            self._barge_available = bool(barge_in)
+        except Exception:  # noqa: BLE001 - no numpy, no detection, no claim
+            self._barge_available = False
+        self._barge_floor = _VAD_ABSOLUTE_MIN
+        self._barge_speech_ms = 0.0
         self._voice_turns = VoiceTurnController(
             on_stop_playback=self._stop_playback_now,
             on_cancel_generation=self._cancel_generation_now)
@@ -151,10 +160,11 @@ class PipelineEngine:
             "audio_out": tts is not None,
             # A local pipeline has no server deciding when the user has started
             # talking over it. The turn controller makes interruption stop
-            # playback and drop stale audio, but detection over playback is
-            # still the engine's to support — this stays false until an
-            # adapter can honestly claim it.
-            "barge_in": False,
+            # playback and drop stale audio; _check_barge_in (issue #168)
+            # detects sustained speech over playback and interrupts. The
+            # claim is true only when detection can actually run (numpy
+            # present and barge_in not disabled).
+            "barge_in": self._barge_available,
             "non_blocking": False,
             "resumption": False,
         })
@@ -318,8 +328,58 @@ class PipelineEngine:
             return
         self._mic.append(data)
         self._mic_bytes += len(data)
+        self._check_barge_in(data)
         if self.auto_turn:
             await self._watch_for_turn_end(data)
+
+    def _check_barge_in(self, frame: bytes) -> None:
+        """Speech over playback -> interrupt (issue #168).
+
+        While the assistant is SPEAKING, sustained mic level above an
+        adaptive floor for at least _VAD_MIN_SPEECH_MS interrupts the
+        turn through the controller (playback stops, the generation is
+        superseded). The floor is learned only while NOT speaking —
+        playback echo must never raise the bar — tracks downward fast
+        and upward slowly, mirroring the turn-end VAD. A single loud
+        frame (a cough, a click) never interrupts: the sustain bar is
+        the same 250ms the turn detector requires for speech to count.
+
+        Honest limits: this is level-based detection, not echo
+        cancellation. Loud speakers in a quiet room can false-trigger;
+        threshold tuning on real hardware remains the owner's proof
+        run. Failure anywhere here is silent no-barge — detection must
+        never break the audio path.
+        """
+        if not self._barge_available:
+            return
+        try:
+            from providers import audio as _a
+
+            samples = _a.to_float32(frame)
+            if samples.size == 0:
+                return
+            import numpy as np
+
+            rms = float(np.sqrt(np.mean(samples * samples)))
+        except Exception:  # noqa: BLE001 - detection must never break audio
+            return
+        ms = samples.size / _a.MIC_RATE * 1000.0
+        if self._voice_turns.state is not VoiceState.SPEAKING:
+            if rms < self._barge_floor:
+                self._barge_floor = rms
+            else:
+                self._barge_floor += (rms - self._barge_floor) * 0.002
+            self._barge_speech_ms = 0.0
+            return
+        threshold = max(self._barge_floor * _VAD_FLOOR_MARGIN,
+                        _VAD_ABSOLUTE_MIN)
+        if rms >= threshold:
+            self._barge_speech_ms += ms
+            if self._barge_speech_ms >= _VAD_MIN_SPEECH_MS:
+                self._barge_speech_ms = 0.0
+                self.interrupt()
+        else:
+            self._barge_speech_ms = 0.0
 
     def _turn_detector(self):
         """The spectral turn detector, built once, or None where it cannot work.

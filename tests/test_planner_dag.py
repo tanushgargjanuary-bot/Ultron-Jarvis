@@ -22,6 +22,11 @@ from custom_jarvis.task_dag import TaskNode
 from custom_jarvis.task_dag_executor import BLOCKED, COMPLETED, FAILED
 from custom_jarvis.tools import ToolRegistry, ToolResult
 
+try:
+    from tempconfig import redirect_config
+except ImportError:  # imported as tests.test_planner_dag
+    from tests.tempconfig import redirect_config
+
 
 def _node(node_id, deps=(), args=None, **kw):
     return TaskNode(node_id=node_id, tool_name=kw.pop("tool_name", "tool"),
@@ -30,6 +35,15 @@ def _node(node_id, deps=(), args=None, **kw):
 
 class PlannerDagTests(unittest.TestCase):
     def setUp(self):
+        redirect_config(self)
+        # execute_dag persists checkpoints by default; keep them out of
+        # the real repo state folder.
+        self._folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self._folder.cleanup)
+        patcher = patch.object(plan_state, "FOLDER",
+                               Path(self._folder.name) / "state")
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.calls = []
         registry = ToolRegistry()
 
@@ -99,6 +113,7 @@ class PlannerDagTests(unittest.TestCase):
 
 class PlannerRouteMarkingTests(unittest.TestCase):
     def setUp(self):
+        redirect_config(self)
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.ws = Path(self._tmp.name)
