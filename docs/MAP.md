@@ -83,7 +83,7 @@ edit the module docstring instead and run it again.
 | `radar_schedule.py` | 111 | Producers -> Radar -> disk: the opportunity radar on a schedule (#172). | test_radar_schedule |
 | `reconnect_policy.py` | 152 | core/reconnect_policy.py — why the session dropped, and what to do about it. | test_api_key_detect, test_suite_providers |
 | `reputation.py` | 205 | core/reputation.py — how much to trust a tool, as a number with an error bar. | test_suite_algorithms |
-| `route_scorecard.py` | 220 | Measured route quality: cost and latency per *verified* success. | test_planner_dag, test_radar_producers, test_radar_schedule, test_route_scorecard, test_routing_measured, test_routing_recording |
+| `route_scorecard.py` | 220 | Measured route quality: cost and latency per *verified* success. | test_planner_dag, test_radar_producers, test_radar_schedule, test_route_scorecard, test_routing_measured, test_routing_recording, test_ui_task_inbox |
 | `routing.py` | 735 | core/routing.py — which provider and model answers which kind of request. | test_branch_report, test_edge_cases, test_routing, test_routing_measured, test_routing_recording, test_routing_runtime, test_sandbox_hardening, test_self_healing, test_session_memory_search, test_setup_overlay_detect |
 | `routing_runtime.py` | 416 | Runtime adapter from the pure routing table to configured LLM clients. | test_routing_recording, test_routing_runtime |
 | `sandbox.py` | 227 | OS-level subprocess containment for ULTRON (Windows Job Objects + POSIX rlimit). | test_architecture_boundaries, test_native_claims, test_sandbox, test_sandbox_hardening, test_ui_diagnostics, test_ui_task_inbox |
@@ -290,7 +290,7 @@ edit the module docstring instead and run it again.
 | `verify_display.py` | 162 | Does the window actually draw? Render it and look at the pixels. | test_suite_algorithms |
 | `verify_windows.py` | 386 | What only real Windows can answer, asked on real Windows. | test_suite_algorithms, test_ui_bridge |
 
-## `tests/` — 199 modules, 47,547 lines
+## `tests/` — 199 modules, 47,551 lines
 
 | Module | Lines | What it is | Test |
 |---|---|---|---|
@@ -477,7 +477,7 @@ edit the module docstring instead and run it again.
 | `test_ui_diagnostics.py` | 90 | Issue #175: the setup diagnostics worker must never touch Qt. | — |
 | `test_ui_ladder.py` | 329 | tests/test_ui_ladder.py — the answer to "what if there is no button tree". | test_ui_ladder |
 | `test_ui_settings_writes.py` | 145 | The window must save identity and persona choices through the settings module. | test_persona_switch_settings, test_ui_settings_writes |
-| `test_ui_task_inbox.py` | 95 | Issue #173: the task inbox panel renders the view model, nothing more. | — |
+| `test_ui_task_inbox.py` | 99 | Issue #173: the task inbox panel renders the view model, nothing more. | — |
 | `test_ui_tree.py` | 297 | tests/test_ui_tree.py — the snapshot model, without an operating system. | test_ui_tree |
 | `test_unified_undo.py` | 632 | Tests for Issue #5: one unified `undo` command across all write tools and plugins. | — |
 | `test_update_releases.py` | 161 | Offline tests for release-manifest verification and local update-channel policy. | — |

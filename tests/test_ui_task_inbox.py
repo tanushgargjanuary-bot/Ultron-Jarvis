@@ -48,6 +48,10 @@ class PanelSourceTests(unittest.TestCase):
         self.assertIn("self._start_radar_timer()", UI_SRC)
         self.assertIn("run_radar_cycle(failure_events=failures.recent(200),",
                       UI_SRC)
+        # #167: route-degradation signals come from the live recorder,
+        # so the cycle must hand it over, not run recorderless.
+        self.assertIn("from core.route_scorecard import LIVE_RECORDER", UI_SRC)
+        self.assertIn("recorder=LIVE_RECORDER,", UI_SRC)
 
     def test_panel_has_no_runtime_authority(self):
         # The panel marks the view model only — no cancel/approve/start.
