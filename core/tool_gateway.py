@@ -158,9 +158,15 @@ class TelemetryEvent:
 class ToolGateway:
     """Single dispatch gateway unifying inline, MCP, action, and plugin tools."""
 
-    def __init__(self, *, max_telemetry: int = 100) -> None:
+    def __init__(self, *, max_telemetry: int = 100,
+                 auth_validator: Callable[..., Any] | None = None) -> None:
         self._inline: dict[str, tuple[Callable[..., Any], str | None]] = {}
         self._telemetry: deque[TelemetryEvent] = deque(maxlen=max_telemetry)
+        # Issue #164: when injected, a presented AuthorizationContext is
+        # re-validated at dispatch (capability + exact args + registry
+        # membership + revocation + expiry) BEFORE any handler runs.
+        # Presenting a context with no validator configured fails closed.
+        self._auth_validator = auth_validator
 
     def register_inline(
         self,
@@ -226,6 +232,39 @@ class ToolGateway:
             )
         return "unknown", None, f"Unknown tool: {name}"
 
+    def _authorization_refusal(self, name, args, ctx) -> ToolOutcome | None:
+        """Issue #164: re-validate a presented envelope at dispatch.
+
+        A presented AuthorizationContext must validate for THIS
+        capability and THESE exact args (registry membership,
+        revocation, expiry, digest) before any handler runs. No
+        validator configured -> fail closed: an envelope nobody can
+        check is not authorization. No envelope -> None (routine path,
+        unchanged: the gate mints envelopes only for approved calls).
+        """
+        presented = getattr(ctx, "authorization_context", None)
+        if presented is None:
+            return None
+        if self._auth_validator is None:
+            ok, why = False, "no authorization validator configured"
+        else:
+            try:
+                ok, why = self._auth_validator(
+                    presented, capability_id=name, args=args)
+            except Exception as exc:  # noqa: BLE001 - a broken validator refuses
+                ok, why = False, f"validator failed: {exc}"
+        if ok:
+            return None
+        msg = outcome.failed(
+            name, f"authorization refused: {why}",
+            correlation_id=ctx.correlation_id)
+        audit_line = action_audit.after_action(name, args, msg)
+        self._telemetry.append(TelemetryEvent(
+            ctx.correlation_id, name, "gateway", outcome.FAILED, 0.0))
+        return parse_outcome(
+            msg, duration_ms=0.0, correlation_id=ctx.correlation_id,
+            audit_line=audit_line)
+
     async def dispatch(
         self,
         name: str,
@@ -251,6 +290,12 @@ class ToolGateway:
             audit_line = action_audit.after_action(name, args, msg)
             self._telemetry.append(TelemetryEvent(ctx.correlation_id, name, "gateway", outcome.FAILED, 0.0))
             return parse_outcome(msg, duration_ms=0.0, correlation_id=ctx.correlation_id, audit_line=audit_line)
+
+        # Issue #164: task-bound authorization, re-validated HERE at the
+        # dispatch point — the last gate before a handler runs.
+        refusal = self._authorization_refusal(name, args, ctx)
+        if refusal is not None:
+            return refusal
 
         t0 = time.monotonic()
         source, sched, failed_exc, raw_result = "unknown", None, False, "Done."

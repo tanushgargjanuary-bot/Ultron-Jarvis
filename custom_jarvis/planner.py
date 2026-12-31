@@ -188,12 +188,28 @@ class AutonomousPlanner:
         tool_registry: Optional[ToolRegistry] = None,
         max_steps: Optional[int] = None,
         verbose: bool = True,
-        route_through_gateway: bool = False,
+        route_through_gateway: bool = True,
         gateway_timeout_s: float = 120.0,
         route_recorder=None,
+        auth_registry=None,
     ):
         self.brain = brain or JarvisBrain()
         self.tool_registry = tool_registry or default_tool_registry
+        # Issue #164: DAG execution runs under task-bound authorization.
+        # The planner owns an AuthRegistry by default; execute_dag passes
+        # it to DagExecutor, which mints+validates a context per node
+        # (bound to tool+args) before anything runs. Pass
+        # auth_registry=False only where authorization is enforced by an
+        # outer layer; pass a shared registry to revoke by task
+        # (registry.revoke(task_id)) across planners.
+        if auth_registry is False:
+            self.auth_registry = None
+        elif auth_registry is None:
+            from core.auth_context import AuthRegistry
+
+            self.auth_registry = AuthRegistry()
+        else:
+            self.auth_registry = auth_registry
         # Issue #167: when the planner's independent goal check verifies a
         # plan, the route attempts that served it are marked verified in
         # the recorder (window = this run's span). None = no marking.
@@ -201,8 +217,10 @@ class AutonomousPlanner:
         if route_through_gateway:
             # Issue #162: execute planner tools via core.tool_gateway
             # (ExecutionContext, timeout, audit) behind the same
-            # ToolResult-shaped surface — see planner_gateway.py. Opt-in
-            # until the default routing is flipped deliberately.
+            # ToolResult-shaped surface — see planner_gateway.py. This is
+            # the class default (flipped after the service-seam soak);
+            # pass route_through_gateway=False only where a raw registry
+            # is deliberately required.
             from custom_jarvis.planner_gateway import GatewayPlannerTools
 
             self.tool_registry = GatewayPlannerTools(
@@ -896,7 +914,8 @@ class AutonomousPlanner:
             goal_verification=goal_verification,
         )
 
-    def execute_dag(self, nodes, *, task_id: str = "plan", completed=()):
+    def execute_dag(self, nodes, *, task_id: str = "plan", completed=(),
+                    parallel: bool = True, persist_checkpoints: bool = True):
         """Run a validated task DAG through this planner's registry (#163).
 
         The planner's sequential loop stays the default path; this wires
@@ -907,9 +926,25 @@ class AutonomousPlanner:
         executed-but-unverified node blocks its dependents like any
         unverified outcome. Pass `completed=` (node ids or a checkpoint
         dict) to resume without re-running finished work.
-        """
-        from custom_jarvis.task_dag_executor import DagExecutor
 
+        Independent nodes in one level run concurrently by default
+        (levels are parallel-safe by construction: validate_dag rejects
+        same-level exclusive-resource conflicts), and every checkpoint
+        is persisted to plan_state in the store's own record shape, so
+        DAG progress is durable in the same place sequential plans are.
+
+        Every node also runs under a task-bound AuthorizationContext
+        (#164): the executor mints and validates one bound to
+        (tool, args) before dispatch, unless this planner was built
+        with auth_registry=False.
+        """
+        from custom_jarvis import plan_state
+        from custom_jarvis.task_dag_executor import (
+            DagExecutor,
+            plan_record_from_checkpoint,
+        )
+
+        nodes = list(nodes)
         contracts = self._contracts(self.tool_registry.list_tools())
 
         def run_tool(node):
@@ -919,10 +954,64 @@ class AutonomousPlanner:
             metadata = getattr(outcome, "metadata", None) or {}
             return metadata.get("verification") == "verified"
 
+        def on_checkpoint(checkpoint):
+            if persist_checkpoints and nodes:
+                plan_state.save(plan_record_from_checkpoint(
+                    checkpoint, nodes, goal=task_id))
+
         executor = DagExecutor(
             run_tool, contracts=contracts, verifier=verifier,
-            completed=completed, task_id=task_id)
+            auth_registry=self.auth_registry,
+            completed=completed, task_id=task_id, parallel=parallel,
+            on_checkpoint=on_checkpoint if persist_checkpoints else None)
         return executor.run(nodes)
+
+    def execute_plan(self, plan, *, task_id: str | None = None,
+                     parallel: bool = False, persist_checkpoints: bool = True,
+                     completed=()):
+        """Run a brain-generated Plan on the durable DAG executor (#163).
+
+        This is the loop-unification seam: the sequential loop and the
+        DAG executor now execute the same plan shape through the same
+        registry, contracts and authorization. A brain plan is a
+        sequential narrative, so edges are a chain (step N depends on
+        step N-1) — parallelism is never inferred from step order.
+        Idempotency stays unknown (None): a step's retry budget is
+        carried over, but the executor only auto-retries nodes KNOWN
+        idempotent, so nothing retries blindly here. Step statuses are
+        stamped back from the DagResult.
+        """
+        from custom_jarvis.task_dag import TaskNode
+
+        nodes = []
+        previous = None
+        for step in plan.steps:
+            node_id = str(step.step_id)
+            nodes.append(TaskNode(
+                node_id=node_id,
+                tool_name=step.tool_name,
+                args=dict(step.resolved_args or step.tool_args or {}),
+                depends_on=(previous,) if previous else (),
+                max_attempts=max(1, int(step.max_attempts or 1)),
+            ))
+            previous = node_id
+        result = self.execute_dag(
+            nodes, task_id=task_id or (plan.goal or "plan"),
+            parallel=parallel, persist_checkpoints=persist_checkpoints,
+            completed=completed)
+        for step in plan.steps:
+            status = result.statuses.get(str(step.step_id))
+            if status == "completed":
+                step.status = StepStatus.COMPLETED
+            elif status in ("failed", "outcome_unknown"):
+                step.status = StepStatus.FAILED
+            elif status == "blocked":
+                step.status = StepStatus.SKIPPED
+        plan.success = bool(result.ok)
+        plan.is_completed = bool(result.statuses) and all(
+            s in ("completed", "failed", "blocked", "unverified",
+                  "outcome_unknown") for s in result.statuses.values())
+        return result
 
     def resume_from_checkpoint(self, checkpoint_payload, approve_resume=True):
         """Validate a saved plan, verify completed artifacts, and resume safely."""

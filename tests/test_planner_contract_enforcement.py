@@ -20,9 +20,15 @@ from custom_jarvis import plan_state
 from custom_jarvis.planner import AutonomousPlanner
 from custom_jarvis.tools import ToolRegistry, ToolResult
 
+try:
+    from tempconfig import redirect_config
+except ImportError:  # imported as tests.<module>
+    from tests.tempconfig import redirect_config
+
 
 class PlannerContractTests(unittest.TestCase):
     def setUp(self):
+        redirect_config(self)
         self.calls = []
         registry = ToolRegistry()
 
