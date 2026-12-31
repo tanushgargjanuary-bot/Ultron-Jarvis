@@ -14,6 +14,18 @@ way. Issue #179 (double confirmation) needed no policy change —
 its approval-receipt plumbing shipped in code — so it is not part
 of this proposal.
 
+**Re-verified 2026-12-31 against main `670ecfc`:** hunks 4–5 were
+re-enumerated from the live tools and match exactly, no drift since
+2026-12-29 — `computer_settings` real actions 63 = proposed table 63
+(zero names on either side unmatched); `curriculum` 13/13,
+`philosophy` 7/7 and `health_center` 9/9 declared action names match
+the proposed tiers; `media_control`'s `_VK_MAP` keys match its
+proposed routine list; `video_player` declares exactly
+play/stop/mute/unmute. `tests/test_policy_coverage.py` (with
+`tests/test_policy.py`, 36 tests) passes and still pins the drift in
+`core/policy.py`. Hunks 4–5 need no edits before owner application
+through self-change; hunks 1–3 and 7 were not re-audited in this pass.
+
 ## Why a separate proposal
 
 The runtime routes are already closed by the boundary guard in
