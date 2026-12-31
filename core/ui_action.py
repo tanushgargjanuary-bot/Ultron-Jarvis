@@ -131,6 +131,10 @@ class Result:
     snapshot_id: str = ""
     waited_ms: int = 0
     error: UiError | None = None
+    # Issue #169: postcondition outcome when act() was given one —
+    # "verified" only when a fresh snapshot proves it, else
+    # "dispatched_unverified". Empty means nobody asked.
+    verification: str = ""
 
     def as_dict(self) -> dict:
         """The result as a dict for the model. A failure carries the error's fields plus the action,
@@ -141,7 +145,7 @@ class Result:
             payload = self.error.as_dict()
             payload.update({"action": self.action, "ref": self.ref, "app": self.app})
             return payload
-        return {
+        payload = {
             "ok": True,
             "action": self.action,
             "ref": self.ref,
@@ -150,6 +154,9 @@ class Result:
             "snapshot_id": self.snapshot_id,
             "waited_ms": self.waited_ms,
         }
+        if self.verification:
+            payload["verification"] = self.verification
+        return payload
 
     def spoken(self) -> str:
         """A short phrase to say aloud: the success message (or "done"), or the error code in words and
@@ -288,8 +295,16 @@ class Session:
     # --------------------------------------------------------------------- act
     def act(self, target: str, action: str = "click", value: str = "",
             *, role: str = "", wait_ms: int = DEFAULT_WAIT_MS,
-            confirm: Callable[[object, str], bool] | None = None) -> Result:
-        """Wait for the element, act on it, and mark the snapshot stale."""
+            confirm: Callable[[object, str], bool] | None = None,
+            postcondition=None) -> Result:
+        """Wait for the element, act on it, and mark the snapshot stale.
+
+        With `postcondition` (a core.desktop_postconditions spec), a FRESH
+        snapshot is taken after the action and judged: the result carries
+        verification="verified" only when the postcondition actually holds,
+        else "dispatched_unverified" — dispatched is never reported as
+        proven (issue #169).
+        """
         started = self._clock()
         entry = None
         try:
@@ -326,8 +341,28 @@ class Session:
             snapshot_id=getattr(self.snapshot, "snapshot_id", ""),
             waited_ms=int((self._clock() - started) * 1000),
         )
+        if postcondition is not None:
+            result.verification = self._verify_postcondition(postcondition)
+            if result.verification != "verified":
+                result.message += " — unverified (postcondition not proven)"
         self.history.append(result)
         return result
+
+    def _verify_postcondition(self, spec) -> str:
+        """Judge `spec` against a fresh snapshot (issue #169).
+
+        A fresh observe() is the whole point: refs from the pre-action
+        snapshot are deliberately not reused. If the fresh look itself
+        fails, the outcome stays honestly unverified rather than failed —
+        the action WAS dispatched.
+        """
+        from core.desktop_postconditions import verify_after
+
+        try:
+            fresh = self.observe(self._app())
+        except Exception:  # noqa: BLE001 - unverifiable is not failed
+            return "dispatched_unverified"
+        return verify_after(dispatched=True, spec=spec, snapshot_after=fresh)
 
     def _wait_until_ready(self, entry, wait_ms: int) -> None:
         """Poll until the element is visible and enabled, or say it never was."""

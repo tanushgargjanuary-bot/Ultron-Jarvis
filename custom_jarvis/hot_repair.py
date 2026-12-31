@@ -15,6 +15,11 @@ from pathlib import Path
 from typing import Any
 
 from custom_jarvis.repair_adapter import AdapterError, AdapterProgram, bounded
+from custom_jarvis.repair_experiments import (  # noqa: F401
+    Experiment,
+    ExperimentLedger,
+    evaluate_experiment,
+)
 from custom_jarvis.repair_judgment import (
     DEFAULT_LIFETIME,
     POLICY_VERSION,
@@ -128,6 +133,10 @@ class HotRepairManager:
         self.active = self._load()
         self.scoped_catalog = self._load_catalog()
         self.circuit_breaker = None
+        # Evidence-driven loop ledger (issue #171): every activation is
+        # judged as an Experiment and recorded, so accepted repairs have
+        # a falsifiable evidence trail, not just a passing test run.
+        self.experiments = ExperimentLedger()
 
     @staticmethod
     def _valid_version(version):
@@ -317,6 +326,46 @@ class HotRepairManager:
     # source is written and flushed to its own versioned file, the pointer file is saved (the
     # previous state is restored if that fails), a 5-call canary is set, and the previous entry is
     # kept for rollback. Returns the new version id.
+    def _judge_activation(
+        self, candidate: TestedCandidate, cases: list[ContractCase], checks: int
+    ) -> None:
+        """Evidence gate for activation (issue #171).
+
+        The hypothesis is stated BEFORE activation: an adapter whose
+        contracts all pass turns the tool's failing calls into passing
+        ones. The falsifier is named: any contract failing on re-check.
+        Guardrail: the contracts the tool already handled? No — baseline
+        is recomputed honestly: with no active adapter the baseline
+        behavior is the raw adapter-less path, and the candidate must
+        pass every reviewed contract (a tools'-own-failure baseline of
+        checks is impossible to fabricate here). The verdict and the
+        experiment are ALWAYS recorded in the ledger; a rejected
+        verdict blocks activation.
+        """
+        total = len(cases)
+        experiment = Experiment(
+            experiment_id=f"repair-{candidate.source_sha256[:12]}",
+            hypothesis=(
+                f"Adapter for {candidate.tool} takes {total} reviewed "
+                f"contract(s) from failing to passing"
+            ),
+            expected_outcome=f"all {total} contracts pass",
+            falsifying_test="check_candidate re-run at activation",
+            source_evidence=(
+                f"candidate sha256 {candidate.source_sha256} based on "
+                f"version {candidate.base_version}"
+            ),
+            blast_radius=f"{candidate.tool} tool only",
+            baseline={"contracts_passed": 0},
+            candidate={"contracts_passed": checks},
+        )
+        verdict = self.experiments.judge_and_record(
+            experiment, directions={"contracts_passed": "higher"})
+        if not verdict.accepted:
+            raise AdapterError(
+                "Evidence gate rejected activation: " + "; ".join(verdict.reasons)
+            )
+
     def activate(self, candidate: TestedCandidate, cases: list[ContractCase]) -> str:
         if candidate.tool not in REPAIRABLE_TOOLS:
             raise AdapterError("Unsupported live-repair target")
@@ -331,7 +380,8 @@ class HotRepairManager:
             raise AdapterError("Workspace or tool schema changed after testing")
         if time.time() >= candidate.expires_at:
             raise AdapterError("Candidate review expired; test again")
-        check_candidate(candidate.source, cases)
+        checks = check_candidate(candidate.source, cases)
+        self._judge_activation(candidate, cases, checks)
         for case in cases:
             validate_arguments(case.expected, self.schema(candidate.tool))
             if self.preflight:

@@ -106,7 +106,9 @@ class VoiceTurnWiringTests(unittest.TestCase):
         self.assertEqual(engine._voice_turns.state, VoiceState.IDLE)
         self.assertEqual(
             engine._voice_turns.stats["dropped_stale_chunks"], 0)
-        self.assertFalse(engine.caps["barge_in"])  # detection still unclaimed
+        # Detection is wired (#168): sustained speech over playback
+        # interrupts. True while numpy is present (requirements pin it).
+        self.assertTrue(engine.caps["barge_in"])
 
     def test_stale_chunks_dropped_at_the_gate(self):
         tts = InstantTTS()

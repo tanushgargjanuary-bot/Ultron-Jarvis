@@ -28,6 +28,11 @@ from custom_jarvis.goal_verifier import (
     verify_goal,
 )
 from custom_jarvis.hot_repair import ContractCase, HotRepairManager
+
+try:
+    from tempconfig import redirect_config
+except ImportError:  # imported as tests.<module>
+    from tests.tempconfig import redirect_config
 from custom_jarvis.knowledge import KnowledgeStore
 from custom_jarvis.metacog import Ledger
 from custom_jarvis.planner import AutonomousPlanner, PlanStep, StepStatus
@@ -93,6 +98,7 @@ class OfflineProvider:
 
 class AutonomyUpgradeTests(unittest.TestCase):
     def setUp(self):
+        redirect_config(self)
         self.temp = tempfile.TemporaryDirectory()
         self.base = Path(self.temp.name)
         self.root = self.base / "A"
@@ -869,6 +875,7 @@ class AutonomyUpgradeTests(unittest.TestCase):
 
 class PlannerPostMortemTests(unittest.TestCase):
     def setUp(self):
+        redirect_config(self)
         from custom_jarvis.metacog import Ledger
 
         self.temp = tempfile.TemporaryDirectory()
