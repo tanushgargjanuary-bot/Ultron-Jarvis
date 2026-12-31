@@ -78,5 +78,75 @@ class OpportunityRadarTests(unittest.TestCase):
         self.assertEqual(sig.score, 1.0)
 
 
+class RadarLifecycleTests(unittest.TestCase):
+    """#172: dismissal/snooze/resolution are owner answers, kept on file."""
+
+    def _surfaced(self):
+        radar = Radar(min_score=0.1, window_s=100)
+        sig = _ci("abc1234", "2026-12-29T10:00:00Z", 41)
+        fresh = radar.ingest([sig], now=0.0)
+        self.assertEqual(len(fresh), 1)
+        return radar, sig, fresh[0].fingerprint
+
+    def test_dismissed_finding_never_resurfaces_while_known(self):
+        radar, sig, fp = self._surfaced()
+        self.assertTrue(radar.dismiss(fp))
+        self.assertEqual(radar.ingest([sig], now=50.0), [])
+        # even long after the dedupe window lapses
+        self.assertEqual(radar.ingest([sig], now=10_000.0), [])
+        self.assertEqual(radar.known()[0].status, "dismissed")
+        self.assertEqual(radar.known()[0].count, 3)   # repeats still counted
+
+    def test_resolved_finding_is_suppressed(self):
+        radar, sig, fp = self._surfaced()
+        self.assertTrue(radar.resolve(fp))
+        self.assertEqual(radar.ingest([sig], now=10_000.0), [])
+
+    def test_unknown_fingerprint_lifecycle_is_false(self):
+        radar, _, _ = self._surfaced()
+        self.assertFalse(radar.dismiss("nope"))
+        self.assertFalse(radar.snooze("nope", until=100.0))
+
+    def test_snoozed_finding_resurfaces_once_after_expiry(self):
+        radar, sig, fp = self._surfaced()
+        self.assertTrue(radar.snooze(fp, until=500.0))
+        self.assertEqual(radar.ingest([sig], now=400.0), [])
+        again = radar.ingest([sig], now=600.0)
+        self.assertEqual(len(again), 1)
+        self.assertEqual(again[0].status, "active")
+        self.assertEqual(again[0].count, 1)   # fresh finding, fresh count
+
+    def test_metrics_count_outcomes_not_just_volume(self):
+        radar, sig, fp = self._surfaced()
+        radar.ingest([sig], now=10.0)          # folded repeat
+        radar.dismiss(fp)
+        radar.ingest([sig], now=20.0)          # folded, suppressed
+        metrics = radar.metrics()
+        self.assertEqual(metrics["signals_seen"], 3)
+        self.assertEqual(metrics["surfaced"], 1)
+        self.assertEqual(metrics["folded"], 2)
+        self.assertEqual(metrics["dismissed"], 1)
+        self.assertEqual(metrics["active"], 0)
+
+    def test_lifecycle_and_counters_survive_persistence(self):
+        radar, sig, fp = self._surfaced()
+        radar.snooze(fp, until=900.0)
+        restored = Radar.from_dict(radar.to_dict())
+        finding = restored.known()[0]
+        self.assertEqual(finding.status, "snoozed")
+        self.assertEqual(finding.snoozed_until, 900.0)
+        self.assertEqual(restored.metrics()["surfaced"], 1)
+        self.assertEqual(restored.ingest([sig], now=100.0), [])
+
+    def test_legacy_snapshot_without_status_loads_active(self):
+        radar, _, fp = self._surfaced()
+        row = radar.known()[0].to_dict()
+        row.pop("status")
+        row.pop("snoozed_until")
+        restored = Radar.from_dict({"findings": [row]})
+        self.assertEqual(restored.known()[0].status, "active")
+        self.assertEqual(restored.metrics()["signals_seen"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
