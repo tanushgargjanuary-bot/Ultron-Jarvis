@@ -125,6 +125,9 @@ def _overall_state(statuses: dict, goal_verified: bool) -> TaskUiState:
                 else TaskUiState.COMPLETED_UNVERIFIED)
     if "failed" in values or "outcome_unknown" in values:
         return TaskUiState.FAILED
+    if "cancelled" in values:
+        # A cancel stopped the run; say so instead of calling it failed.
+        return TaskUiState.CANCELLED
     if "blocked" in values or "unverified" in values:
         return TaskUiState.BLOCKED
     return TaskUiState.FAILED

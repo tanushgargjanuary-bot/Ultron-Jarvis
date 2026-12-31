@@ -8,7 +8,14 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
-from core.radar_schedule import collect_live_signals, run_radar_cycle
+from core import failures
+from core.radar_producers import tool_failure_signals
+from core.radar_schedule import (
+    collect_live_signals,
+    dismiss_finding,
+    run_radar_cycle,
+    snooze_finding,
+)
 from core.route_scorecard import RouteOutcome, RouteRecorder
 
 
@@ -71,6 +78,45 @@ class RadarScheduleTests(unittest.TestCase):
             self.assertEqual(report["new"], [])
             self.assertTrue(report["saved"])
             self.assertTrue(path.is_file())
+
+    def test_report_carries_metrics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "radar.json"
+            report = run_radar_cycle(path, None, EVENTS, now=NOW)
+            self.assertEqual(report["metrics"]["surfaced"], 1)
+            self.assertEqual(report["metrics"]["signals_seen"], 1)
+
+    def test_dismiss_and_snooze_helpers_persist(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "radar.json"
+            report = run_radar_cycle(path, None, EVENTS, now=NOW)
+            fp = report["new"][0]["fingerprint"]
+            self.assertTrue(dismiss_finding(path, fp))
+            later = run_radar_cycle(path, None, EVENTS, now=NOW + 900_000)
+            self.assertEqual(later["new"], [])   # dismissal survives restart
+            self.assertEqual(later["metrics"]["dismissed"], 1)
+            self.assertFalse(dismiss_finding(path, "unknown-fingerprint"))
+
+    def test_snooze_helper_defers_then_resurfaces(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "radar.json"
+            report = run_radar_cycle(path, None, EVENTS, now=NOW)
+            fp = report["new"][0]["fingerprint"]
+            self.assertTrue(snooze_finding(path, fp, NOW + 1000))
+            quiet = run_radar_cycle(path, None, EVENTS, now=NOW + 500)
+            self.assertEqual(quiet["new"], [])
+            again = run_radar_cycle(path, None, EVENTS, now=NOW + 2000)
+            self.assertEqual(len(again["new"]), 1)
+
+    def test_failure_notes_carry_time_for_the_producers(self):
+        failures.clear()
+        self.addCleanup(failures.clear)
+        for _ in range(3):
+            failures.note("some_tool.run", RuntimeError("boom"))
+        events = failures.recent(10)
+        self.assertTrue(all(isinstance(e.get("time"), float) for e in events))
+        signals = tool_failure_signals(events)
+        self.assertEqual([s.kind for s in signals], ["tool_failure"])
 
 
 if __name__ == "__main__":

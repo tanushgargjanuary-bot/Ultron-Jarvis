@@ -55,6 +55,7 @@ FAILED = "failed"
 BLOCKED = "blocked"
 UNVERIFIED = "unverified"
 OUTCOME_UNKNOWN = "outcome_unknown"
+CANCELLED = "cancelled"
 
 _OK_STATUSES = frozenset({COMPLETED})
 
@@ -68,6 +69,7 @@ class DagResult:
     attempts: dict = field(default_factory=dict)
     errors: dict = field(default_factory=dict)
     outputs: dict = field(default_factory=dict)  # in-memory only; never checkpointed
+    cancelled: bool = False  # a cancel event stopped new work from starting
 
     @property
     def ok(self) -> bool:
@@ -82,6 +84,7 @@ class DagResult:
             "statuses": dict(self.statuses),
             "attempts": dict(self.attempts),
             "errors": dict(self.errors),
+            "cancelled": self.cancelled,
         }
 
 
@@ -92,6 +95,7 @@ _PLAN_STATUS = {
     OUTCOME_UNKNOWN: "failed",   # may have happened; certainly not completed
     BLOCKED: "pending",          # never ran; a resume may still attempt it
     UNVERIFIED: "pending",       # ran, not proven; a resume must re-verify
+    CANCELLED: "pending",        # never ran; a resume may still attempt it
 }
 
 
@@ -186,7 +190,8 @@ class DagExecutor:
 
     def __init__(self, run_tool, *, contracts=None, auth_registry=None,
                  principal="owner", verifier=None, on_checkpoint=None,
-                 completed=(), task_id="dag", parallel=False):
+                 completed=(), task_id="dag", parallel=False,
+                 cancel_event=None):
         self._run_tool = run_tool
         self._contracts = contracts
         self._auth = auth_registry
@@ -197,6 +202,11 @@ class DagExecutor:
             if isinstance(completed, (dict, DagResult)) else set(completed or ())
         self._task_id = str(task_id)
         self._parallel = bool(parallel)
+        # Cooperative cancellation (#163): threads cannot be killed, so
+        # cancel means "start no new work". Nodes already running finish
+        # and report their real outcome; unstarted nodes are marked
+        # cancelled — the executor never claims a running node stopped.
+        self._cancel = cancel_event
         # Serializes on_checkpoint callbacks: in parallel runs several
         # workers finish at once, and checkpoint persistence (file writes)
         # must not interleave.
@@ -237,7 +247,11 @@ class DagExecutor:
             return FAILED
         budget = node.max_attempts if node.safe_to_auto_retry else 1
         status = FAILED
-        for _ in range(max(1, budget)):
+        for attempt in range(max(1, budget)):
+            if attempt and self._cancel_requested():
+                result.errors[node.node_id] = "cancelled between attempts"
+                result.cancelled = True
+                return CANCELLED
             result.attempts[node.node_id] = result.attempts.get(node.node_id, 0) + 1
             try:
                 outcome = self._run_tool(node)
@@ -275,9 +289,19 @@ class DagExecutor:
         return all(result.statuses.get(dep) in _OK_STATUSES
                    for dep in node.depends_on)
 
+    def _cancel_requested(self) -> bool:
+        return self._cancel is not None and self._cancel.is_set()
+
+    def _mark_cancelled(self, result: DagResult, node) -> None:
+        result.statuses[node.node_id] = CANCELLED
+        result.errors[node.node_id] = "cancelled before execution"
+        result.cancelled = True
+
     def _run_node(self, node, result: DagResult) -> None:
         if node.node_id in self._completed:
             result.statuses[node.node_id] = COMPLETED
+        elif self._cancel_requested():
+            self._mark_cancelled(result, node)
         elif not self._deps_satisfied(node, result):
             result.statuses[node.node_id] = BLOCKED
             result.errors[node.node_id] = "dependency did not complete"
@@ -296,8 +320,23 @@ class DagExecutor:
         result = DagResult(task_id=self._task_id)
         for node_id in self._completed:
             result.statuses[node_id] = COMPLETED
-        for level in levels(nodes):
+        graph_levels = list(levels(nodes))
+        for index, level in enumerate(graph_levels):
             runnable = [n for n in level if n.node_id not in result.statuses]
+            if runnable and self._cancel_requested():
+                # Start no new work: this level and every later level are
+                # cancelled sight unseen (in-flight nodes from an earlier
+                # parallel level have already reported real outcomes).
+                for node in runnable:
+                    self._mark_cancelled(result, node)
+                for later_level in graph_levels[index + 1:]:
+                    for node in later_level:
+                        if node.node_id not in result.statuses:
+                            self._mark_cancelled(result, node)
+                if self._on_checkpoint is not None:
+                    with self._checkpoint_lock:
+                        self._on_checkpoint(result.to_checkpoint())
+                break
             if self._parallel and len(runnable) > 1:
                 with ThreadPoolExecutor(max_workers=len(runnable)) as pool:
                     list(pool.map(lambda n: self._run_node(n, result), runnable))

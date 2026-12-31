@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import logging
 import threading
+import time
 import traceback
 
 # Long enough to explain a session, short enough that nobody notices the memory.
@@ -83,7 +84,7 @@ def note(where: str, error: BaseException | str, *, detail: str = "") -> None:
         else:
             kind, text, trace, at = "Message", str(error), str(error), ""
         entry = {"where": where, "kind": kind, "error": text, "trace": trace,
-                 "at": at, "detail": detail}
+                 "at": at, "detail": detail, "time": time.time()}
         with _lock:
             _notes.append(entry)
             if len(_notes) > KEEP:

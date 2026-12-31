@@ -8,9 +8,15 @@ text is marked untrusted data.
 
 from __future__ import annotations
 
+import json
 import unittest
 
-from core.pai_gateway import GatewayPolicy, PaiGateway
+from core.pai_gateway import (
+    GatewayPolicy,
+    McpSearchTransport,
+    PaiGateway,
+    pai_gateway_from_mcp,
+)
 
 NOW = 1_700_000_000.0
 DAY = 86400.0
@@ -116,6 +122,75 @@ class PaiGatewayTests(unittest.TestCase):
         data = pack.to_dict()
         self.assertEqual(data["items"][0]["id"], "a")
         self.assertTrue(data["items"][0]["untrusted"])
+
+
+class FakeMcpClient:
+    """Mirrors custom_jarvis.mcp_client.Client.call's flattened answer."""
+
+    def __init__(self, payload=None, *, is_error=False, raw=None):
+        self.payload = payload
+        self.is_error = is_error
+        self.raw = raw
+        self.calls = []
+
+    def call(self, tool, arguments=None, timeout=None):
+        self.calls.append((tool, arguments))
+        if self.raw is not None:
+            return self.raw
+        return {"text": json.dumps(self.payload), "is_error": self.is_error}
+
+
+class McpSearchTransportTests(unittest.TestCase):
+    """#166: the MCP-shaped transport behind the same read-only gateway."""
+
+    def test_search_maps_database_to_tool_and_returns_records(self):
+        client = FakeMcpClient({"records": [record("a"), record("b")]})
+        transport = McpSearchTransport(client, {"db1": "pai.search"})
+        rows = transport.search("db1", "auth rules")
+        self.assertEqual([r["id"] for r in rows], ["a", "b"])
+        self.assertEqual(client.calls,
+                         [("pai.search", {"database_id": "db1",
+                                           "query": "auth rules"})])
+
+    def test_gateway_pack_over_mcp_transport_keeps_provenance(self):
+        client = FakeMcpClient({"records": [record("a")]})
+        gateway = pai_gateway_from_mcp(client, {"claims": "db1"},
+                                       {"db1": "pai.search"})
+        pack = gateway.get_context_pack("q", now=NOW)
+        self.assertEqual([i.record_id for i in pack.items], ["a"])
+        self.assertEqual(pack.items[0].source_url,
+                         "https://example.invalid/a")
+        self.assertEqual(pack.limitations, [])
+
+    def test_unmapped_database_is_a_limitation_not_a_crash(self):
+        client = FakeMcpClient({"records": [record("a")]})
+        gateway = pai_gateway_from_mcp(client, {"claims": "dbX"},
+                                       {"db1": "pai.search"})
+        pack = gateway.get_context_pack("q", now=NOW)
+        self.assertEqual(pack.items, [])
+        self.assertIn("LookupError", pack.limitations[0])
+
+    def test_unconfigured_client_is_a_limitation(self):
+        gateway = pai_gateway_from_mcp(None, {"claims": "db1"},
+                                       {"db1": "pai.search"})
+        pack = gateway.get_context_pack("q", now=NOW)
+        self.assertEqual(pack.items, [])
+        self.assertIn("RuntimeError", pack.limitations[0])
+
+    def test_error_answer_and_garbage_answer_are_limitations(self):
+        for client in (FakeMcpClient({"records": []}, is_error=True),
+                       FakeMcpClient(raw={"text": "not json at all",
+                                          "is_error": False})):
+            gateway = pai_gateway_from_mcp(client, {"claims": "db1"},
+                                           {"db1": "pai.search"})
+            pack = gateway.get_context_pack("q", now=NOW)
+            self.assertEqual(pack.items, [])
+            self.assertEqual(len(pack.limitations), 1)
+
+    def test_raw_structured_content_result_decodes(self):
+        client = FakeMcpClient(raw={"structuredContent": {"results": [record("z")]}})
+        transport = McpSearchTransport(client, {"db1": "pai.search"})
+        self.assertEqual([r["id"] for r in transport.search("db1", "q")], ["z"])
 
 
 if __name__ == "__main__":

@@ -55,6 +55,14 @@ class DagResultNotices(unittest.TestCase):
         self.assertIn("blocked=1", notice.detail)
         self.assertIn("completed=1", notice.detail)
 
+    def test_cancelled_run_says_cancelled_not_failed(self):
+        notice = self._notice({"a": "completed", "b": "cancelled"})
+        self.assertEqual(notice.state, TaskUiState.CANCELLED)
+        self.assertIn("cancelled=1", notice.detail)
+        # but a genuine failure still outranks the cancellation
+        notice = self._notice({"a": "failed", "b": "cancelled"})
+        self.assertEqual(notice.state, TaskUiState.FAILED)
+
     def test_evidence_refs_carried_no_secrets(self):
         result = SimpleNamespace(statuses={"a": "completed"})
         notice = notice_from_dag_result(

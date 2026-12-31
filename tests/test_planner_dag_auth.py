@@ -108,5 +108,68 @@ class PlannerDagAuthTests(unittest.TestCase):
         self.assertEqual(calls, ["a"])
 
 
+class PlannerTaskEventSinkTests(unittest.TestCase):
+    """#173: finished DAG runs announce one honest inbox event."""
+
+    def setUp(self):
+        redirect_config(self)
+        redirect_plan_state(self)
+
+    def _planner_with_sink(self, calls, sink, *, fail=False):
+        registry = ToolRegistry()
+
+        @registry.register(name="tool")
+        def tool(path="x"):
+            calls.append(path)
+            return ToolResult(not fail, output="done" if not fail else "no",
+                              metadata={"verification": "verified"})
+
+        return AutonomousPlanner(brain=MagicMock(), tool_registry=registry,
+                                 verbose=False, task_event_sink=sink)
+
+    def test_clean_run_announces_completed_unverified(self):
+        events, calls = [], []
+        planner = self._planner_with_sink(calls, events.append)
+        result = planner.execute_dag([_node("a"), _node("b", ["a"])],
+                                     task_id="task-9")
+        self.assertTrue(result.ok)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["task_id"], "task-9")
+        # No independent whole-goal check runs on this path, so the run
+        # is never upgraded to verified on tool results alone.
+        self.assertEqual(events[0]["state"], "completed-unverified")
+        self.assertIn("completed=2", events[0]["detail"])
+
+    def test_failed_run_announces_failed(self):
+        events, calls = [], []
+        planner = self._planner_with_sink(calls, events.append, fail=True)
+        result = planner.execute_dag([_node("a")], task_id="task-10")
+        self.assertFalse(result.ok)
+        self.assertEqual(events[0]["state"], "failed")
+
+    def test_cancelled_run_announces_cancelled(self):
+        import threading
+
+        events, calls = [], []
+        planner = self._planner_with_sink(calls, events.append)
+        cancel = threading.Event()
+        cancel.set()
+        result = planner.execute_dag([_node("a")], task_id="task-11",
+                                     cancel_event=cancel)
+        self.assertTrue(result.cancelled)
+        self.assertEqual(calls, [])
+        self.assertEqual(events[0]["state"], "cancelled")
+
+    def test_broken_sink_never_changes_the_result(self):
+        def sink(_event):
+            raise RuntimeError("inbox is down")
+
+        calls = []
+        planner = self._planner_with_sink(calls, sink)
+        result = planner.execute_dag([_node("a")], task_id="task-12")
+        self.assertTrue(result.ok)
+        self.assertEqual(result.statuses["a"], COMPLETED)
+
+
 if __name__ == "__main__":
     unittest.main()
