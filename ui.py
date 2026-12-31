@@ -4839,6 +4839,138 @@ class PluginSettingsOverlay(QWidget):
         lbl.setStyleSheet(f"color: {color}; background: transparent;")
 
 
+class TaskInboxPanel(QWidget):
+    """Floating panel rendering the task inbox view model (issue #173).
+
+    Rows come from core.task_inbox.TaskInbox notices — the exact
+    runtime state vocabulary, cancelling never shown as cancelled,
+    completed-unverified distinct from completed-verified. The
+    Acknowledge/Dismiss buttons operate on the view model only; this
+    panel has no runtime authority and starting, cancelling or
+    approving a task from here is deliberately impossible.
+    """
+
+    _W, _H = 420, 320
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setStyleSheet(f"""
+            TaskInboxPanel {{
+                background: rgba(0, 8, 14, 248);
+                border: 1px solid {C.BORDER_B};
+                border-radius: 6px;
+            }}
+        """)
+        self.setFixedSize(self._W, self._H)
+        self._inbox = None
+
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(8, 6, 8, 7)
+        lay.setSpacing(4)
+
+        hdr = QHBoxLayout()
+        hdr.setSpacing(4)
+        self._title = QLabel("◈  TASK INBOX")
+        self._title.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        self._title.setStyleSheet(f"color: {C.ACC2}; background: transparent;")
+        hdr.addWidget(self._title)
+        hdr.addStretch()
+        x_btn = QPushButton("✕")
+        x_btn.setFixedSize(16, 16)
+        x_btn.setFont(QFont("Courier New", 8))
+        x_btn.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent; border: none;")
+        x_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        x_btn.clicked.connect(self.hide)
+        hdr.addWidget(x_btn)
+        lay.addLayout(hdr)
+
+        self._scroll = QScrollArea()
+        self._scroll.setWidgetResizable(True)
+        self._scroll.setStyleSheet("background: transparent; border: none;")
+        self._rows = QWidget()
+        self._rows_lay = QVBoxLayout(self._rows)
+        self._rows_lay.setContentsMargins(0, 0, 0, 0)
+        self._rows_lay.setSpacing(4)
+        self._scroll.setWidget(self._rows)
+        lay.addWidget(self._scroll)
+
+    def set_inbox(self, inbox) -> None:
+        """Bind the view model and render it."""
+        self._inbox = inbox
+        self.refresh()
+
+    def refresh(self) -> None:
+        """Rebuild the rows from the inbox (read-only rendering)."""
+        while self._rows_lay.count():
+            item = self._rows_lay.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        if self._inbox is None:
+            self._title.setText("◈  TASK INBOX")
+            return
+        unread = self._inbox.unread_count()
+        self._title.setText(f"◈  TASK INBOX ({unread} unread)")
+        notices = self._inbox.notices()
+        if not notices:
+            lbl = QLabel("No tasks yet.")
+            lbl.setFont(QFont("Courier New", 8))
+            lbl.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+            self._rows_lay.addWidget(lbl)
+        for notice in notices:
+            self._rows_lay.addWidget(self._row(notice))
+        self._rows_lay.addStretch()
+
+    def _row(self, notice) -> QWidget:
+        row = QWidget()
+        rlay = QVBoxLayout(row)
+        rlay.setContentsMargins(2, 2, 2, 2)
+        rlay.setSpacing(1)
+        head = QHBoxLayout()
+        head.setSpacing(4)
+        title = QLabel(notice.title or notice.task_id)
+        title.setFont(QFont("Courier New", 8, QFont.Weight.Bold))
+        title.setStyleSheet(f"color: {C.TEXT}; background: transparent;")
+        head.addWidget(title)
+        state = QLabel(notice.state.value)
+        state.setFont(QFont("Courier New", 8))
+        state.setStyleSheet(f"color: {C.ACC2}; background: transparent;")
+        head.addWidget(state)
+        head.addStretch()
+        if not notice.acknowledged:
+            ack = QPushButton("Acknowledge")
+            ack.setFont(QFont("Courier New", 7))
+            ack.setCursor(Qt.CursorShape.PointingHandCursor)
+            ack.clicked.connect(
+                lambda _checked=False, tid=notice.task_id: self._act(tid, "acknowledge"))
+            head.addWidget(ack)
+        dis = QPushButton("Dismiss")
+        dis.setFont(QFont("Courier New", 7))
+        dis.setCursor(Qt.CursorShape.PointingHandCursor)
+        dis.clicked.connect(
+            lambda _checked=False, tid=notice.task_id: self._act(tid, "dismiss"))
+        head.addWidget(dis)
+        rlay.addLayout(head)
+        if notice.detail:
+            detail = QLabel(notice.detail)
+            detail.setFont(QFont("Courier New", 8))
+            detail.setStyleSheet(f"color: {C.TEXT_DIM}; background: transparent;")
+            detail.setWordWrap(True)
+            rlay.addWidget(detail)
+        return row
+
+    def _act(self, task_id: str, verb: str) -> None:
+        """View-model marking only — never a runtime operation."""
+        if self._inbox is None:
+            return
+        if verb == "acknowledge":
+            self._inbox.acknowledge(task_id)
+        elif verb == "dismiss":
+            self._inbox.dismiss(task_id)
+        self.refresh()
+
+
 class MainWindow(QMainWindow):
     """The application window: a header bar, a left and a right panel around the animated HUD, two
     drawers of switches, and the floating panels that open over it.
@@ -4870,6 +5002,7 @@ class MainWindow(QMainWindow):
     _review_sig     = pyqtSignal(str, str, object, object)  # document review payload
     _upd_progress_sig = pyqtSignal(str)      # update download progress (worker thread)
     _upd_done_sig     = pyqtSignal(object)   # core.updater result dict (worker thread)
+    _task_event_sig   = pyqtSignal(object)   # task-inbox runtime event dict (issue #173)
 
     def __init__(self, face_path: str):
         super().__init__()
@@ -5138,6 +5271,15 @@ class MainWindow(QMainWindow):
         self._clipboard_panel.action_requested.connect(self._on_clipboard_action)
         QApplication.clipboard().dataChanged.connect(self._on_clipboard_changed)
 
+        # Task inbox (issue #173): view model + floating panel, bottom-right.
+        # Events arrive off-thread through _task_event_sig and are applied
+        # on the Qt thread; the inbox itself never holds runtime authority.
+        from core.task_inbox import TaskInbox
+        self._task_inbox = TaskInbox()
+        self._task_inbox_panel = TaskInboxPanel(self.centralWidget())
+        self._task_inbox_panel.set_inbox(self._task_inbox)
+        self._task_event_sig.connect(self._on_task_event)
+
         self._overlay: SetupOverlay | None = None
         self._ready = self._check_config()
         if not self._ready:
@@ -5151,6 +5293,9 @@ class MainWindow(QMainWindow):
         # the drawer, a click and a mouse.
         sc_tools = QShortcut(QKeySequence("Ctrl+T"), self)
         sc_tools.activated.connect(self._open_tools_panel)
+        # Ctrl+I opens the task inbox (issue #173).
+        sc_inbox = QShortcut(QKeySequence("Ctrl+I"), self)
+        sc_inbox.activated.connect(self._toggle_task_inbox_panel)
 
         sc_intr = QShortcut(QKeySequence("Escape"), self)
         sc_intr.activated.connect(self._do_interrupt)
@@ -5924,6 +6069,9 @@ class MainWindow(QMainWindow):
         # Clipboard panel — bottom-center
         if hasattr(self, '_clipboard_panel') and self._clipboard_panel.isVisible():
             self._position_clipboard_panel()
+        # Task inbox panel — bottom-right (issue #173)
+        if hasattr(self, '_task_inbox_panel') and self._task_inbox_panel.isVisible():
+            self._position_task_inbox_panel()
         # Quick drawer — reposition if open
         if hasattr(self, '_quick_drawer') and self._quick_drawer.isVisible():
             self._position_quick_drawer()
@@ -8257,6 +8405,37 @@ class MainWindow(QMainWindow):
         if self.on_text_command:
             threading.Thread(target=self.on_text_command, args=(cmd,), daemon=True).start()
 
+    # ── Task inbox (issue #173) ──────────────────────────────────────────────
+    def notify_task_event(self, event) -> None:
+        """Thread-safe: queue a runtime task event for the inbox."""
+        self._task_event_sig.emit(event)
+
+    def _on_task_event(self, event) -> None:
+        """Apply one runtime event to the inbox view model (Qt thread)."""
+        try:
+            self._task_inbox.apply_event(event)
+        except Exception:
+            return
+        self._task_inbox_panel.refresh()
+
+    def _toggle_task_inbox_panel(self):
+        if self._task_inbox_panel.isVisible():
+            self._task_inbox_panel.hide()
+        else:
+            self._task_inbox_panel.refresh()
+            self._position_task_inbox_panel()
+            self._task_inbox_panel.show()
+            self._task_inbox_panel.raise_()
+
+    def _position_task_inbox_panel(self):
+        """Put the task inbox panel at the bottom right of the window."""
+        cw = self.centralWidget()
+        pw = TaskInboxPanel._W
+        ph = TaskInboxPanel._H
+        x = max(0, cw.width() - pw - 12)
+        y = max(0, cw.height() - ph - 28)
+        self._task_inbox_panel.setGeometry(x, y, pw, ph)
+
     # ────────────────────────────────────────────────────────────────────────────
 
     def _do_interrupt(self):
@@ -8730,6 +8909,14 @@ class JarvisUI:
     def wait_for_api_key(self):
         while not self._win._ready:
             time.sleep(0.1)
+
+    def notify_task_event(self, event):
+        """Thread-safe: report a runtime task event to the task inbox (#173).
+
+        `event` is a dict like {"task_id", "state", "title"?, "detail"?,
+        "evidence"?}; the inbox accepts only runtime-vocabulary states.
+        """
+        self._win.notify_task_event(event)
 
     def show_content(self, title: str, text: str):
         """Thread-safe: display content in the panel below the HUD."""

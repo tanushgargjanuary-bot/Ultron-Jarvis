@@ -1797,7 +1797,11 @@ class JarvisLive:
 
     def _build_gateway(self) -> ToolGateway:
         """Build the unified capability gateway with session-bound inline handlers."""
-        gw = ToolGateway()
+        # Issue #164: presented AuthorizationContexts are re-validated at
+        # dispatch against the gate's registry before any handler runs.
+        from core.custom_gate import validate_auth_context
+
+        gw = ToolGateway(auth_validator=validate_auth_context)
         for tool_name, fn in (
             ("recall_memory", self._gw_recall_memory),
             ("tools_status", self._gw_tools_status),
@@ -2902,6 +2906,9 @@ class JarvisLive:
             route_table = RoutingTable(
                 ledger=self._get_quota_ledger(),
                 cost_meter=self._get_cost_meter(),
+                # Issue #167: order allowed routes by measured cost per
+                # verified success once the live recorder has evidence.
+                scorecard=_ROUTE_RECORDER,
             )
             route_clients = {}
             route_ids = {}

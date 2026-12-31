@@ -303,6 +303,22 @@ def revoke_task_auth(task_id) -> int:
     return _AUTH_REGISTRY.revoke(str(task_id))
 
 
+def validate_auth_context(ctx, *, capability_id, args) -> tuple[bool, str]:
+    """Gateway-side re-validation of a presented envelope (issue #164).
+
+    ToolGateway calls this at dispatch, after the gate's own check:
+    the envelope must be one THIS registry issued, unrevoked,
+    unexpired, for `capability_id`, with a digest over THESE exact
+    args. The action is bound at mint time (the approval tier); the
+    registry re-checks it against the presented context's own action,
+    so a context minted for one action presented as another still
+    fails the capability/args binding. Fail-closed on every mismatch.
+    """
+    return _AUTH_REGISTRY.validate(
+        ctx, capability_id=str(capability_id),
+        action=getattr(ctx, "action", ""), args=args or {})
+
+
 async def dispatch(fc, handler, player, response_factory):
     """Decide what to do with one tool call from the model, and return the response to send back.
 

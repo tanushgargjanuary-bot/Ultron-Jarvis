@@ -42,6 +42,8 @@ elsewhere) is the caller's choice.
 
 from __future__ import annotations
 
+import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 
@@ -81,6 +83,73 @@ class DagResult:
             "attempts": dict(self.attempts),
             "errors": dict(self.errors),
         }
+
+
+# plan_state's durable-store vocabulary (custom_jarvis/plan_state.py).
+_PLAN_STATUS = {
+    COMPLETED: "completed",
+    FAILED: "failed",
+    OUTCOME_UNKNOWN: "failed",   # may have happened; certainly not completed
+    BLOCKED: "pending",          # never ran; a resume may still attempt it
+    UNVERIFIED: "pending",       # ran, not proven; a resume must re-verify
+}
+
+
+def plan_record_from_checkpoint(checkpoint, nodes, *, goal="") -> dict:
+    """Convert an executor checkpoint to a plan_state record (#163).
+
+    One step per node, in node order: `description` carries the node
+    id (the resume key — plan_state has no node column), tool_name and
+    tool_args come from the node, and the executor status maps into
+    plan_state's vocabulary (blocked/unverified become pending: never
+    completed, still resumable). The record passes plan_state's own
+    `_valid_record` after a save/load round trip.
+    """
+    statuses = {}
+    if isinstance(checkpoint, dict):
+        statuses = checkpoint.get("statuses") or {}
+    if not goal and isinstance(checkpoint, dict):
+        goal = str(checkpoint.get("task_id") or "")
+    steps = []
+    completed_count = 0
+    for index, node in enumerate(nodes, start=1):
+        status = _PLAN_STATUS.get(statuses.get(node.node_id, "pending"),
+                                  "pending")
+        if status == "completed":
+            completed_count += 1
+        steps.append({
+            "step_id": index,
+            "description": str(node.node_id),
+            "tool_name": str(node.tool_name),
+            "tool_args": dict(node.args or {}),
+            "status": status,
+            "approval_recorded": False,
+        })
+    return {
+        "goal": str(goal),
+        "steps": steps,
+        "current_step_index": completed_count,
+        "saved": time.time(),
+    }
+
+
+def completed_from_plan_record(record) -> set:
+    """Node ids a plan_state record says already completed.
+
+    Inverse of plan_record_from_checkpoint: description is the node
+    id, status "completed" is the only completed state. Anything
+    malformed yields an empty set — resume must never skip work on a
+    guess.
+    """
+    if not isinstance(record, dict):
+        return set()
+    done = set()
+    for row in record.get("steps") or ():
+        if isinstance(row, dict) and row.get("status") == "completed":
+            node_id = str(row.get("description") or "")
+            if node_id:
+                done.add(node_id)
+    return done
 
 
 def completed_from_checkpoint(state) -> set:
@@ -128,6 +197,10 @@ class DagExecutor:
             if isinstance(completed, (dict, DagResult)) else set(completed or ())
         self._task_id = str(task_id)
         self._parallel = bool(parallel)
+        # Serializes on_checkpoint callbacks: in parallel runs several
+        # workers finish at once, and checkpoint persistence (file writes)
+        # must not interleave.
+        self._checkpoint_lock = threading.Lock()
 
     # -- per-node gates ---------------------------------------------------
 
@@ -211,7 +284,8 @@ class DagExecutor:
         else:
             result.statuses[node.node_id] = self._attempt(node, result)
         if self._on_checkpoint is not None:
-            self._on_checkpoint(result.to_checkpoint())
+            with self._checkpoint_lock:
+                self._on_checkpoint(result.to_checkpoint())
 
     def run(self, nodes) -> DagResult:
         """Validate, then execute level by level. Raises ValueError if invalid."""
