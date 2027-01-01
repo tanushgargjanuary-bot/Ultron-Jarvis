@@ -57,7 +57,7 @@ send2trash<3                 # file_controller — recoverable deletes
 python-pptx<2                # file_processor — presentation reading
 
 # ── Signed releases, and the file checks a rehearsal runs ─────────────────────
-cryptography>=42,<51
+cryptography>=42,<52
 pyyaml>=6,<7
 
 # ── Plugin extras ─────────────────────────────────────────────────────────────
