@@ -8411,9 +8411,10 @@ class MainWindow(QMainWindow):
         """Run one radar cycle every ten minutes on the Qt thread.
 
         The cycle loads the persisted Radar, folds the process's own
-        failure notes through the producers (route degradation joins
-        when a live recorder is handed to the cycle), persists the
-        dedupe memory, and announces only NEW findings to the log.
+        failure notes and the live route recorder's measured stats
+        through the producers (#167 route degradation, #172 tool
+        failures), persists the dedupe memory, and announces only
+        NEW findings to the log.
         A restart therefore never re-surfaces what was surfaced —
         that guarantee lives in the store, not in this timer.
         """
@@ -8430,8 +8431,10 @@ class MainWindow(QMainWindow):
 
         try:
             from core.radar_schedule import run_radar_cycle
+            from core.route_scorecard import LIVE_RECORDER
 
             run_radar_cycle(failure_events=failures.recent(200),
+                            recorder=LIVE_RECORDER,
                             announce=announce)
         except Exception as exc:  # noqa: BLE001 - a radar fault must not break the window
             failures.note("ui.radar_cycle", exc)
