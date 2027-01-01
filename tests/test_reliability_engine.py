@@ -10,6 +10,7 @@ verified candidate is refused approval.
 
 import unittest
 
+from core.evidence_provenance import EvidenceSigner
 from core.reliability import (
     Classification,
     EvidenceItem,
@@ -20,6 +21,7 @@ from core.reliability import (
 )
 from custom_jarvis.reliability_engine import (
     Target,
+    TestRunResult,
     analyze_target,
     evaluate_candidate,
     run_verification,
@@ -29,11 +31,27 @@ from custom_jarvis.reliability_engine import (
 class StoreTestCase(unittest.TestCase):
     def setUp(self):
         self.store = EvidenceStore()
+        self.signer = EvidenceSigner.from_seed(
+            b"\x03" * 32, producer_id="independent-runner",
+            runner_id="runner-test")
+        self.group_kw = {
+            "implementer_id": "impl-1",
+            "trusted_keys": {self.signer.key_id: self.signer.public_bytes},
+            "trusted_runners": {"runner-test"}, "now": 200.0}
         self.mutants = {
             "core/e2e_capture.py": (
                 "def record_result(", "def record_result_disabled(",
             ),
         }
+
+    def sign(self, item, producer_id=None):
+        item.ended_at = item.ended_at or max(item.recorded_at, 100.0)
+        item.started_at = item.started_at or item.ended_at - 10.0
+        if item.status == "passed" and not item.counts:
+            item.counts = {"executed": 3, "passed": 3, "failed": 0,
+                           "skipped": 0, "blocked": 0}
+        self.signer.sign_item(item, producer_id=producer_id)
+        return item
 
     def seed_mutant(self, item, status="passed", sha="a" * 40):
         item.status = status
@@ -67,10 +85,13 @@ class ClassificationTests(StoreTestCase):
         fresh = self.seed_mutant(self.evidence(), sha="b" * 40)
         old = self.evidence(status="passed", commit_sha="a" * 40)
         decision = evaluate_candidate(
-            "b" * 40, [fresh, old], candidate_id="cand-1")
+            "b" * 40, [self.sign(fresh), self.sign(old)],
+            candidate_id="cand-1", category="doc", **self.group_kw)
         self.assertEqual(decision["classification"],
                          Classification.PASS.value)
-        stale_only = evaluate_candidate("b" * 40, [old], candidate_id="c2")
+        stale_only = evaluate_candidate(
+            "b" * 40, [old], candidate_id="c2", category="doc",
+            **self.group_kw)
         self.assertEqual(stale_only["classification"],
                          Classification.INCONCLUSIVE.value)
         self.assertTrue(any("stale" in reason
@@ -84,8 +105,9 @@ class ClassificationTests(StoreTestCase):
     def test_insufficiently_verified_candidate_is_refused(self):
         item = self.seed_mutant(self.evidence(), sha="b" * 40)
         decision = evaluate_candidate(
-            "b" * 40, [item], candidate_id="cand-x",
-            required_kinds=("mutation", "invariant"))
+            "b" * 40, [self.sign(item)], candidate_id="cand-x",
+            required_kinds=("mutation", "invariant"),
+            **self.group_kw)
         self.assertEqual(decision["classification"],
                          Classification.INCONCLUSIVE.value)
         self.assertFalse(decision["approved"])
@@ -98,7 +120,8 @@ class ClassificationTests(StoreTestCase):
         self.assertNotIn("confidence", item.to_dict()["detail"]
                          if isinstance(item.to_dict().get("detail"), dict)
                          else {})
-        decision = evaluate_candidate("a" * 40, [item], candidate_id="c3")
+        decision = evaluate_candidate("a" * 40, [item], candidate_id="c3",
+                                      **self.group_kw)
         self.assertEqual(decision["classification"],
                          Classification.INCONCLUSIVE.value)
 
@@ -110,20 +133,27 @@ class VerificationEngineTests(StoreTestCase):
 
         def suite(tree):
             # The mutated copy lives in a temp dir; the real tree passes.
-            return "reliability-mutant" not in str(tree)
+            return TestRunResult(
+                ok="reliability-mutant" not in str(tree), executed=3)
 
         detected = run_verification(
             store=self.store, commit_sha=sha,
-            mutants=self.mutants, run_tests=suite,
+            mutants=self.mutants, run_tests=suite, signer=self.signer,
+            producer_id="independent-runner",
         )
         self.assertTrue(detected["killed"])
         unchanged = run_verification(
-            store=self.store, commit_sha=sha,
-            mutants={}, run_tests=lambda tree: True,
+            store=EvidenceStore(), commit_sha=sha,
+            mutants={},
+            run_tests=lambda tree: TestRunResult(ok=True, executed=3),
+            signer=self.signer, producer_id="independent-runner",
         )
-        self.assertTrue(unchanged["ready"])
+        # An empty mutation set proves nothing (round 44).
+        self.assertFalse(unchanged["ready"])
+        self.assertTrue(unchanged["inconclusive"])
+        gw = dict(self.group_kw, now=None)
         decision = evaluate_candidate(
-            sha, self.store.items(), candidate_id="cand-fix")
+            sha, self.store.items(), candidate_id="cand-fix", **gw)
         self.assertEqual(decision["classification"],
                          Classification.PASS.value)
         self.assertTrue(decision["approved"])
@@ -132,11 +162,14 @@ class VerificationEngineTests(StoreTestCase):
         sha = "a" * 40
         result = run_verification(
             store=self.store, commit_sha=sha,
-            mutants=self.mutants, run_tests=lambda tree: False,
+            mutants=self.mutants,
+            run_tests=lambda tree: TestRunResult(ok=False, executed=2),
+            signer=self.signer, producer_id="independent-runner",
         )
         self.assertFalse(result["killed"])
+        gw = dict(self.group_kw, now=None)
         decision = evaluate_candidate(
-            sha, self.store.items(), candidate_id="cand-bad")
+            sha, self.store.items(), candidate_id="cand-bad", **gw)
         self.assertEqual(decision["classification"],
                          Classification.FAIL.value)
         self.assertFalse(decision["approved"])
@@ -203,15 +236,28 @@ class LifecycleTests(StoreTestCase):
 
 class LifecycleStateTests(unittest.TestCase):
     def test_state_machine_rejects_skipping_independent_verification(self):
-        lifecycle = Lifecycle(sha="a" * 40, candidate_id="cand-9")
+        lifecycle = Lifecycle(sha="a" * 40, candidate_id="cand-9",
+                              implementer_id="impl-1")
         with self.assertRaises(ValueError):
-            lifecycle.transition("verified")
+            lifecycle.transition("verified", actor="verifier-2")
+
+    def test_implementer_cannot_claim_independent_verification(self):
+        lifecycle = Lifecycle(sha="a" * 40, candidate_id="cand-9",
+                              implementer_id="impl-1")
+        for state in ("analyzed", "defect_detected", "fix_proposed"):
+            lifecycle.transition(state, actor="impl-1")
+        with self.assertRaises(ValueError):
+            lifecycle.transition("independently_verified", actor="impl-1")
+        with self.assertRaises(ValueError):
+            lifecycle.transition("independently_verified", actor="")
 
     def test_state_machine_walks_the_loop_in_order(self):
-        lifecycle = Lifecycle(sha="a" * 40, candidate_id="cand-9")
-        for state in ("analyzed", "defect_detected", "fix_proposed",
-                      "independently_verified", "verified"):
-            lifecycle.transition(state)
+        lifecycle = Lifecycle(sha="a" * 40, candidate_id="cand-9",
+                              implementer_id="impl-1")
+        for state in ("analyzed", "defect_detected", "fix_proposed"):
+            lifecycle.transition(state, actor="impl-1")
+        lifecycle.transition("independently_verified", actor="verifier-2")
+        lifecycle.transition("verified", actor="verifier-2")
         self.assertEqual(lifecycle.state, "verified")
 
 

@@ -93,3 +93,112 @@ permissions/grants, and never runs experiments against real production
 — disposable/authorised sandboxes and sanitised replay only. The
 implementer of a fix is never its sole approver: the `Lifecycle` state
 machine makes that a type-level impossibility, not a guideline.
+
+## Round 44 — adversarial audit and foundation hardening
+
+Phase 0 for this round re-probed the v1 implementation on live main
+(`d0ac3ce`) before changing it. The probes are the before/after record:
+
+| Probe (v1 behaviour) | v1 result | Round-44 result |
+|---|---|---|
+| Empty mutation set | item `passed`; guardian **approved** | item `skipped` (INCONCLUSIVE); refused |
+| Fabricated unsigned PASS item | guardian **approved** | refused (missing provenance signature) |
+| `subprocess_suite(())` | returned `True` (zero named tests) | raises `ValueError` at construction |
+| Zero-executed suite | could PASS | `executed=0` → skipped item; guardian refuses |
+| Implementer == producer | no identity fields existed | signed `producer_id` compared to implementer; refused |
+| Tampered evidence/artifact | undetectable | signature / SHA-256 mismatch refused |
+
+### False-PASS elimination (mission item 1)
+
+`TestRunResult(ok, executed, skipped, failures)` is now the suite
+contract: counts are parsed from the runner's own summary
+(`Ran N tests`, singular included) — never inferred from exit code
+alone. Zero executed → INCONCLUSIVE. Legacy boolean callables still
+run, but their count is unproven (`executed=None`) and the guardian
+refuses their PASS items. `run_verification` also records a `unit`
+baseline item, so a later incomplete run cannot erase an earlier
+FAIL (worst classification per kind still wins).
+
+### Authenticated provenance (item 2)
+
+`core/evidence_provenance.py` mirrors the Ed25519 pattern already
+used for signed release manifests in
+`custom_jarvis/update_releases.py`: canonical JSON payload
+(sort-keys, compact separators), `key_id` = `evidence-<sha256[:16]>`,
+base64 signature, trusted keys only from a local keyring
+(`load_trusted_keys`; any problem → trust nothing). Each item's signed
+payload carries: evidence/execution IDs, repo, runner identity,
+producer claim, exact command, environment fingerprint
+(OS/platform/Python), start/end timestamps, exit code, test counts,
+and SHA-256 hashes of referenced artifacts. Attestations expire
+(default TTL 7 days); future-dated ones are rejected.
+
+Limits, stated precisely: the signing key (`~/.jarvis/
+evidence_signing.key`, created `0600`) *is* the runner identity —
+whoever holds it can mint valid receipts for that runner, so key
+custody is a security boundary with no HSM/rotation story yet.
+`producer_id` is a signed claim: the signature proves the runner made
+it, not that it is true; independence ultimately depends on distinct
+keys held by distinct parties. `evaluate_candidate` keeps a
+`require_provenance=False` escape hatch for display-only callers —
+the default is fail-closed and the setting should stay that way for
+any approval decision.
+
+### Separation of duties (item 3)
+
+The implementer proposes; a verification worker with its own key
+retrieves and evaluates; evidence is signed by that worker's runner
+identity; the guardian checks producer ≠ implementer, runner trust,
+repo, freshness and policy before approving. `Lifecycle` now requires
+a named, non-implementer actor to enter `independently_verified` —
+a bare transition claims nothing. (The demo's implementer and runner
+are distinct identities on one machine; real deployments should use
+distinct machines/keys — the mechanism supports it, the demo doesn't
+pretend to be it.)
+
+### Sandbox reality (item 4)
+
+Enforced by `core/sandbox.py` + `core/disposable_worker.py` (and
+pinned by existing suites plus `tests/test_reliability_sandbox.py`):
+scrubbed environment (parent secrets never inherited), Windows Job
+Object / POSIX rlimit memory bounds, process limits, timeout kill of
+the whole process tree including grandchildren, temp-workspace
+disposal even after a child crash (`os._exit`). `subprocess_suite(
+use_sandbox=True)` runs verification suites under exactly these
+guarantees with proven counts.
+
+**Not enforced, and now test-pinned as a limitation:** there is no
+filesystem jail (a sandboxed child can read absolute paths outside
+its cwd — `test_sandbox_is_not_a_filesystem_jail_...` asserts this)
+and no network restriction. Mutation copies are temp directories,
+never described as sandboxes. Adversarial code must still never run
+against the owner's real configuration.
+
+### Risk policies (item 5) and intelligent selection (item 6)
+
+`classify_files` maps changed paths deterministically to a category;
+`POLICIES` sets required evidence kinds: `doc` (1 proven PASS),
+`routine` (mutation+unit), `persistence` (+contract), `security`
+(mutation+contract+invariant), `critical` (all four). Missing
+capability ⇒ refusal with the missing kind named. `analyze_target`
+orders techniques from deterministic signals — category, prior
+failure kinds, available capabilities (unavailable rows are flagged,
+never silently assumed). Honest gap: whether adaptive selection
+*measurably* beats a fixed suite is not yet demonstrated — that needs
+accumulated failure-history data, which the evidence store now
+collects but has not yet amassed. The invariant tier itself is
+deferred per mission instruction, so `security`/`critical` policies
+currently refuse everything until an invariant producer exists —
+fail-closed by design, not by accident.
+
+### Adversarial acceptance (item 7)
+
+`tests/test_reliability_adversarial.py` (24 tests) demonstrates
+refusal for: empty mutation sets, all-skipped/zero-executed suites,
+stale commits, fabricated PASS JSON, post-signature tampering,
+modified artifacts, invalid signatures, implementer self-verification,
+missing security capability, surviving mutants, unrelated-repo
+evidence, expired attestations, untrusted runners/keys — plus
+corrupted-store quarantine (garbage files and malformed rows land in
+`store.rejected`, never become items), round-trip preservation, and
+the legitimate independently verified candidate still passing.
